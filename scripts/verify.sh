@@ -1,0 +1,21 @@
+#!/bin/bash
+# All external credentials, input devices and OS event taps stay out of tests.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export UV_PROJECT_ENVIRONMENT="$PWD/Transport/.venv"
+unset OPENAI_API_KEY ELEVENLABS_API_KEY SIGHTLINE_TEST_BUNDLE
+if [[ "$(uname -s)" == Darwin ]]; then
+    ./scripts/build-app.sh
+    export SIGHTLINE_TEST_BUNDLE="$PWD/dist/Sightline.app"
+else
+    uv sync --project Transport --managed-python --python 3.12 --locked
+    swift build -c release -Xswiftc -warnings-as-errors
+fi
+shellcheck scripts/*.sh
+uvx --from ruff==0.17.8 ruff check --isolated --target-version py312 Transport/*.py Transport/tests/*.py scripts/*.py
+uvx --from ruff==0.17.8 ruff format --isolated --target-version py312 --check Transport/*.py Transport/tests/*.py scripts/*.py
+Transport/.venv/bin/python -s -E -B -m unittest discover -s Transport/tests -v
+swift test -Xswiftc -warnings-as-errors
+if [[ "$(uname -s)" == Darwin ]]; then
+    ./scripts/proof.sh
+fi

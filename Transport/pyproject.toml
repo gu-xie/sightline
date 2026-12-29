@@ -1,0 +1,9 @@
+[project]
+name = "sightline-transport"
+version = "0.1.0"
+description = "Private ephemeral WebRTC transport peer for Sightline"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "aiortc==1.17.2",
+    "av==19.1.0",
+]
