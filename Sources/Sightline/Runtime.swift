@@ -60,13 +60,15 @@ struct Runtime {
 
     static var transport: (python: URL, script: URL) {
         let bundle = Bundle.main.resourceURL ?? Bundle.main.bundleURL
-        if Bundle.main.bundleURL.pathExtension == "app" {
-            return (bundle.appendingPathComponent("Python/bin/python3.12"),
-                    bundle.appendingPathComponent("Transport/bridge.py"))
+        #if DEBUG
+        if Bundle.main.bundleURL.pathExtension != "app" {
+            let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Transport")
+            return (root.appendingPathComponent(".venv/bin/python"), root.appendingPathComponent("bridge.py"))
         }
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Transport")
-        return (root.appendingPathComponent(".venv/bin/python"), root.appendingPathComponent("bridge.py"))
+        #endif
+        return (bundle.appendingPathComponent("Python/bin/python3.12"),
+                bundle.appendingPathComponent("Transport/bridge.py"))
     }
 
     static func native() -> Runtime {

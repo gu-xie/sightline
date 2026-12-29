@@ -2,6 +2,10 @@
 
 A macOS menu bar companion for dictation, a voice conversation about one window, and supervised tasks in T3 Code. One app owns the microphone and both shortcuts.
 
+**[Download Sightline 0.1.0 for Apple silicon](https://github.com/gu-xie/sightline/releases/download/v0.1.0/Sightline-0.1.0-macos-arm64.dmg)** · [Release notes and checksum](https://github.com/gu-xie/sightline/releases/tag/v0.1.0)
+
+Requires macOS 14.2 or later and an Apple silicon Mac. Open the DMG, drag **Sightline** to **Applications**, eject the disk image, then open Sightline from Applications. Look for the waveform icon in your menu bar. Python and the media libraries are bundled. T3 Code is optional.
+
 | Shortcut | What happens |
 | --- | --- |
 | **Right ⌘** | Tap to dictate, then tap again to finish. Or hold until the listening indicator appears and release to finish. |
@@ -14,24 +18,17 @@ Sightline is an experimental fork of [disler/oai-video-agent](https://github.com
 
 ## Try it without an API key
 
-Build on macOS 14.2 or later with the Swift 6 toolchain, Command Line Tools and [uv](https://docs.astral.sh/uv/). The first build downloads a managed Python 3.12 runtime and the locked WebRTC dependencies.
+Quit any running instance first. To open the installed app with synthetic data, run this in Terminal.
 
 ```sh
-git clone https://github.com/gu-xie/sightline.git
-cd sightline
-./scripts/build-app.sh
-open -na "$PWD/dist/Sightline.app" --args --demo
+open -na /Applications/Sightline.app --args --demo
 ```
 
 The demo opens the dashboard with simulated devices, a sample T3 project and in-memory history. Try **Start Live → Share window → Share**, then **Dictate → Finish**. Use **Try a request** to review a simulated T3 launch. This mode leaves the microphone, screen, clipboard, global shortcuts, Keychain and network alone. Quit the demo from the menu bar before using the normal app.
 
 ## Set up the menu bar app
 
-```sh
-open dist/Sightline.app
-```
-
-The app lives in the menu bar and has no Dock icon. The build is ad hoc signed for local use. Keep it in a stable location before granting permissions or enabling **Open Sightline at login**. Rebuilds may require renewed macOS permissions. There is no notarized installer.
+The app lives in the menu bar and has no Dock icon. Keep it in Applications before granting permissions or enabling **Open Sightline at login**. Local rebuilds may require renewed macOS permissions.
 
 1. Open **Settings → Setup**. Save your own OpenAI API key in this Mac’s login Keychain. You can replace or remove it there. Provider access and billing are required for real sessions.
 2. Allow **Microphone** for dictation and Live. **Input Monitoring** enables the two global shortcuts. The menu also has start and stop buttons. If Superwhisper still owns Right Command, disable that shortcut there to avoid double recording.
@@ -80,7 +77,20 @@ The app can watch accepted work after Live ends. Uncertain launches are checked 
 - The local SQLite database at `~/Library/Application Support/Sightline/usage.sqlite` stores usage and T3 operation metadata. Audio, screenshots, transcripts, task messages and replies stay out of that database. Preferences, including vocabulary and workspace settings, use macOS defaults. Credentials use Keychain.
 - Real sessions send audio, any explicitly shared window, and permitted tool context to OpenAI. Selected T3 actions go to the connected environment. Live and cleanup request `store: false`. Provider retention policies still apply. Stopping capture cannot recall previously transmitted data.
 
-## Build and verification
+## Build from source
+
+Development requires the Swift 6 toolchain, Command Line Tools and [uv](https://docs.astral.sh/uv/). The first build downloads a managed Python 3.12 runtime and the locked WebRTC dependencies. Local builds are ad hoc signed.
+
+```sh
+git clone https://github.com/gu-xie/sightline.git
+cd sightline
+./scripts/build-app.sh
+open dist/Sightline.app
+```
+
+To run the source build in demo mode instead, use `open -na "$PWD/dist/Sightline.app" --args --demo`.
+
+## Verification
 
 ```sh
 ./scripts/verify.sh
@@ -89,5 +99,7 @@ The app can watch accepted work after Live ends. Uncertain launches are checked 
 Verification requires ShellCheck and, on macOS, FFmpeg with libx264 and a graphical login session. It builds the release app with Swift warnings as errors, checks Python lint and formatting, exercises synthetic audio/video over a real local WebRTC connection and drives the production SwiftUI controls offline. Screenshots and an MP4 are written under `.build/proof.*/`. No desktop recording, API key or paid session is required. Linux runs the portable Swift core and Python transport suites with Swift 6, SQLite development headers and uv.
 
 See [architecture and test coverage](docs/architecture.md) and the [transport protocol](Transport/README.md) for details and remaining hardware checks.
+
+The [distribution guide](docs/distribution.md) covers signed packaging, notarization, release checks and bundled dependencies.
 
 [MIT license](LICENSE)

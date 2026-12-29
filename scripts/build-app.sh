@@ -14,6 +14,7 @@ resources="$app/Contents/Resources"
 mkdir -p "$app/Contents/MacOS" "$resources/Transport"
 cp Resources/Info.plist "$app/Contents/"
 cp "$bin/Sightline" "$app/Contents/MacOS/"
+strip -S -x "$app/Contents/MacOS/Sightline"
 cp LICENSE "$resources/LICENSE"
 cp Transport/{bridge,media_tracks,protocol}.py "$resources/Transport/"
 swiftc -swift-version 5 -warnings-as-errors Sources/Sightline/Brand.swift Design/generate-icon.swift -o "$stage/icon"
@@ -21,11 +22,17 @@ swiftc -swift-version 5 -warnings-as-errors Sources/Sightline/Brand.swift Design
 iconutil -c icns "$stage/Sightline.iconset" -o "$resources/Sightline.icns"
 Transport/.venv/bin/python -I -B scripts/embed-python.py "$resources/Python"
 "$resources/Python/bin/python3.12" -I -B -c '
-import sys, pathlib, av, aiortc
+import sys, sysconfig, pathlib, av, aiortc
+assert sysconfig.get_config_var("BINDIR") == str(pathlib.Path(sys.prefix) / "bin")
 assert pathlib.Path(av.__file__).is_relative_to(sys.prefix)
 assert pathlib.Path(aiortc.__file__).is_relative_to(sys.prefix)
 assert sys.prefix.endswith("Contents/Resources/Python")
 '
+# Never distribute the build account or checkout path in the executable or runtime.
+if LC_ALL=C grep -ralF -e "$HOME/" -e "$PWD/" "$app"; then
+    echo "Unexpected local path inside Sightline.app" >&2
+    exit 1
+fi
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --strict --deep "$app"
