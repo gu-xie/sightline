@@ -8,8 +8,19 @@
     <key>CFBundleIdentifier</key><string>com.guxie.sightline</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>Sightline.icns</string>
-    <key>CFBundleShortVersionString</key><string>0.1.1</string>
-    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleShortVersionString</key><string>0.1.2</string>
+    <key>CFBundleVersion</key><string>3</string>
+    <key>SUFeedURL</key><string>https://github.com/gu-xie/sightline/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key><string>8qR1DLWJ0luaIvG1ST5wsGCWV2mS/iY9EEF3Sy784sA=</string>
+    <key>SUEnableAutomaticChecks</key><true/>
+    <key>SUAutomaticallyUpdate</key><true/>
+    <key>SUScheduledCheckInterval</key><integer>14400</integer>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>
+    <key>SURequireSignedFeed</key><true/>
+    <key>SURequireFeedBundleIdentifier</key><true/>
+    <key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
+    <key>SUAllowsKeyRotationBeforeExtraction</key><false/>
+    <key>SUShowReleaseNotes</key><false/>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>LSMinimumSystemVersion</key><string>14.2</string>

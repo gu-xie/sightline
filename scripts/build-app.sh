@@ -16,6 +16,18 @@ cp Resources/Info.plist "$app/Contents/"
 cp "$bin/Sightline" "$app/Contents/MacOS/"
 strip -S -x "$app/Contents/MacOS/Sightline"
 cp LICENSE "$resources/LICENSE"
+# SwiftPM resolves the pinned framework. Retain its relative version links,
+# omitting the development headers and unused sandbox-only XPC services.
+sparkle="$app/Contents/Frameworks/Sparkle.framework"
+mkdir -p "$app/Contents/Frameworks"
+ditto --noextattr --noqtn "$bin/Sparkle.framework" "$sparkle"
+for part in Headers PrivateHeaders Modules XPCServices; do
+    rm -f "$sparkle/$part"
+    rm -rf "$sparkle/Versions/B/$part"
+done
+cp .build/artifacts/*/Sparkle/LICENSE "$resources/Sparkle-LICENSE"
+codesign --force --sign - --timestamp=none "$sparkle"
+codesign --verify --strict --deep "$sparkle"
 cp Transport/{bridge,media_tracks,protocol}.py "$resources/Transport/"
 swiftc -swift-version 5 -warnings-as-errors Sources/Sightline/Brand.swift Design/generate-icon.swift -o "$stage/icon"
 "$stage/icon" "$stage/Sightline.iconset"
@@ -36,6 +48,7 @@ fi
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --strict --deep "$app"
+grep -q '@rpath/Sparkle.framework/' <<<"$(otool -L "$app/Contents/MacOS/Sightline")"
 # Bundle resources must remain portable and independent of this checkout.
 if [[ -n "$(find "$app" -type l -lname '/*' -print -quit)" ]]; then
     echo "Unexpected absolute link inside Sightline.app" >&2

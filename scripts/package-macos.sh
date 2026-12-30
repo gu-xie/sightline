@@ -48,6 +48,7 @@ fi
 stage="$(mktemp -d "$PWD/.build/distribution.XXXXXX")"
 app="$stage/Sightline.app"
 ditto --noextattr --noqtn dist/Sightline.app "$app"
+plutil -insert SightlineRelease -bool true "$app/Contents/Info.plist"
 version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
 name="Sightline-$version-macos-arm64.dmg"
 image="$stage/$name"
@@ -62,8 +63,21 @@ while IFS= read -r -d '' lib; do
     sign_code "$lib"
 done < <(find "$runtime" -type f \( -name '*.dylib' -o -name '*.so' \) -print0)
 sign_code --identifier com.guxie.sightline.python "$runtime/bin/python3.12"
+sparkle="$app/Contents/Frameworks/Sparkle.framework"
+sign_code "$sparkle/Versions/B/Autoupdate"
+sign_code "$sparkle/Versions/B/Updater.app"
+sign_code "$sparkle"
 sign_code --entitlements Resources/Sightline.entitlements "$app"
 codesign --verify --strict --deep --verbose=2 "$app"
+if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+    # Sign the build tool with a stable identity so only it needs access to
+    # the update key. Never include the signer in the application or DMG.
+    signer="$stage/UpdateFeed"
+    swiftc -parse-as-library -swift-version 5 -warnings-as-errors scripts/update-feed.swift -o "$signer"
+    codesign --force --options runtime --timestamp=none --sign "$identity" \
+        --identifier com.guxie.sightline.release-signer "$signer"
+    "$signer" check "$app/Contents/Info.plist"
+fi
 grep -q '^Authority=Developer ID Application:' <<<"$(codesign -dvv "$app" 2>&1)"
 lipo -verify_arch arm64 "$app/Contents/MacOS/Sightline"
 "$runtime/bin/python3.12" -I -B -c "import av, aiortc, cryptography, pylibsrtp"
@@ -108,6 +122,8 @@ open -g -n -W "$installed" --args --proof "$stage/proof"
 test -s "$stage/proof/13-history.png"
 test -s "$stage/proof/03-thinking.png"
 test -s "$stage/proof/compact-dark.png"
+test -s "$stage/proof/updates-ready.png"
+test -s "$stage/proof/menu-update.png"
 codesign --verify --strict --deep "$installed"
 if [[ -n "${NOTARY_PROFILE:-}" ]]; then
     # Never retry a submission automatically. Apple can accept an upload even
@@ -119,9 +135,16 @@ if [[ -n "${NOTARY_PROFILE:-}" ]]; then
     xcrun stapler staple "$image"
     xcrun stapler validate "$image"
     spctl --assess --type open --context context:primary-signature "$image"
+    # Stapling changes the DMG. Both the signature and size cover the final bytes.
+    "$signer" publish "$installed/Contents/Info.plist" "$image"
+    Transport/.venv/bin/python -I -B scripts/verify-update.py "$installed/Contents/Info.plist" "$stage"
+    cp "$stage/appcast.xml" dist/appcast.xml
 else
     echo "No NOTARY_PROFILE specified. Notarize and staple the image before publishing." >&2
 fi
 cp "$image" "dist/$name"
 (cd dist && shasum -a 256 "$name" > "$name.sha256")
 printf 'Built %s/dist/%s\n' "$PWD" "$name"
+if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+    printf 'Upload %s, %s.sha256 and appcast.xml together to the latest stable GitHub release.\n' "$name" "$name"
+fi

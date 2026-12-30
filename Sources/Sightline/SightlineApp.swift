@@ -45,6 +45,13 @@ struct SightlineApp {
         model.open = { [weak self] in self?.present($0) }
         model.close = { [weak self] in self?.dismiss($0) }
         model.toast = { [weak self] text, icon in self?.notify(text, icon: icon) }
+        if !offline {
+            model.updates.willShowUpdate = { [weak self] in
+                self?.popover.performClose(nil)
+                NSApp.activate()
+            }
+            model.updates.start { [weak self] in self?.model.canRestartForUpdate == true }
+        }
         installMenus()
         if proof == nil {
             let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -88,6 +95,7 @@ struct SightlineApp {
         }
         let application = submenu("Sightline")
         application.addItem(withTitle: "Settings…", action: #selector(openPreferences), keyEquivalent: ",").target = self
+        application.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
         application.addItem(.separator())
         application.addItem(withTitle: "Quit Sightline", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = submenu("File")
@@ -102,6 +110,14 @@ struct SightlineApp {
     }
 
     @objc private func openPreferences() { present(.settings) }
+    @objc private func checkForUpdates() { model.updates.check() }
+
+    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(checkForUpdates) {
+            return model.updates.canCheck && model.canRestartForUpdate
+        }
+        return true
+    }
 
     private func installObservers() {
         let workspace = NSWorkspace.shared.notificationCenter
@@ -170,7 +186,7 @@ struct SightlineApp {
                 switch state.live {
                 case .off:
                     text = model.hub.unread.isEmpty ? "" : " \(model.hub.unread.count)"
-                    icon = nil
+                    icon = model.updates.hasUpdate ? "arrow.down.circle.fill" : nil
                 case .connecting: text = " Connecting"; icon = "ellipsis.circle"
                 case .closing: text = " Ending"; icon = "stop.circle"
                 case .standby, .live:
@@ -178,7 +194,8 @@ struct SightlineApp {
                     icon = state.sharing ? "rectangle.inset.filled.and.person.filled" : (state.muted ? "mic.slash.fill" : "mic.fill")
                 }
             }
-            let description = "Sightline • " + model.status + (state.sharing ? " • Sharing \(model.window?.appName ?? "window")" : "")
+            let updateHint = model.updates.hasUpdate && !state.isBusy ? " • " + model.updates.phase.title : ""
+            let description = "Sightline • " + model.status + (state.sharing ? " • Sharing \(model.window?.appName ?? "window")" : "") + updateHint
             if button.image == nil || menuSymbol != icon || button.toolTip != description {
                 menuSymbol = icon
                 button.image = icon.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: description) } ?? SightlineBrand.menuIcon()

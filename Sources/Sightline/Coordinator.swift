@@ -18,6 +18,7 @@ final class Coordinator {
     let ledger: Ledger
     let hub: ThreadHub
     let hotkeys = Hotkeys()
+    let updates = SoftwareUpdates()
     var state = SessionState()
     var preferences: Preferences {
         didSet {
@@ -84,7 +85,7 @@ final class Coordinator {
     @ObservationIgnored var warned = false
     @ObservationIgnored var windowQueryID = UUID()
     enum PrivacyBlock { case sleep, display, session, lock }
-    @ObservationIgnored private var privacyBlocks = Set<PrivacyBlock>()
+    private var privacyBlocks = Set<PrivacyBlock>()
     var shouldStopForPrivacy: Bool { !privacyBlocks.isEmpty }
 
     init(runtime: Runtime, ledger: Ledger) {
@@ -96,6 +97,7 @@ final class Coordinator {
             hasKey = true
             preferences.project = "p"
             permissions = .init(microphone: true, shortcuts: false, insertion: false, screen: true)
+            updates.preview(.current) { [weak self] in self?.canRestartForUpdate == true }
         }
         hotkeys.gesture = preferences.gesture
         hotkeys.onAction = { [weak self] action in self?.handle(action) }
@@ -158,6 +160,10 @@ final class Coordinator {
     }
     var currentCost: Int64 { (meter?.record.total ?? 0) + (dictationCharge?.total ?? 0) }
     var keyReady: Bool { hasKey && ledgerHealthy }
+    var canRestartForUpdate: Bool {
+        !state.isBusy && checks == nil && !isSavingKey && !showResult && !shouldStopForPrivacy
+            && !hub.busy && hub.proposal == nil && !hub.operations.contains { $0.stage == .sending }
+    }
     var budgetReached: Bool {
         currentCost >= budget(preferences.sessionLimit) || today.total >= budget(preferences.dailyLimit)
     }
@@ -173,6 +179,7 @@ final class Coordinator {
     func budget(_ amount: Double) -> Int64 { Int64((min(10_000, max(0.01, amount)) * 1_000_000).rounded()) }
 
     func preflight(reserve: Int64) -> Bool {
+        guard !updates.restarting else { return false }
         if checks != nil { open(.checks); return false }
         guard ledgerHealthy else { storageFailed(); return false }
         guard !isSavingKey else { alert("Wait for Keychain to finish."); return false }
@@ -214,7 +221,7 @@ final class Coordinator {
     }
 
     func beginChecks() {
-        guard !state.isBusy, !shouldStopForPrivacy else { return }
+        guard !state.isBusy, !shouldStopForPrivacy, !updates.restarting else { return }
         checkPermissions()
         windowQueryID = UUID()
         windowChoices = []
@@ -245,7 +252,7 @@ final class Coordinator {
     }
 
     func saveKey(_ value: String?) {
-        guard !runtime.offline && !isSavingKey && !state.isBusy else { return }
+        guard !runtime.offline && !isSavingKey && !state.isBusy && !updates.restarting else { return }
         isSavingKey = true
         Task {
             defer { isSavingKey = false }

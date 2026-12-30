@@ -3,7 +3,7 @@ import ServiceManagement
 import SightlineCore
 
 enum SettingsSection: String, CaseIterable {
-    case setup = "Setup", dictation = "Dictation", live = "Live", threads = "T3 Code"
+    case setup = "Setup", dictation = "Dictation", live = "Live", threads = "T3 Code", updates = "Updates"
 }
 
 struct SettingsView: View {
@@ -36,6 +36,7 @@ struct SettingsView: View {
                     case .dictation: dictation
                     case .live: live
                     case .threads: threads
+                    case .updates: updates
                     }
                 }
                 .disabled(app.state.isBusy)
@@ -60,6 +61,80 @@ struct SettingsView: View {
         .onDisappear { key = "" }
         .padding(22).frame(width: 590, height: 590).tint(.sea)
         .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    @ViewBuilder private var updates: some View {
+        let updates = app.updates
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Development"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "–"
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Image(nsImage: SightlineBrand.mark(size: 44))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Sightline \(version)").font(.title3.weight(.semibold))
+                    Text("Build \(build)  ·  Stable releases").font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if updates.enabled {
+                    Button(updates.hasUpdate ? "View update…" : "Check now", action: updates.check)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!updates.canCheck || !app.canRestartForUpdate)
+                        .accessibilityIdentifier("updates.check")
+                }
+            }
+            Divider()
+            HStack(alignment: .top, spacing: 9) {
+                if updates.phase == .checking { ProgressView().controlSize(.small) }
+                else {
+                    Image(systemName: updates.phase == .current ? "checkmark.circle.fill" :
+                           updates.hasUpdate ? "arrow.down.circle.fill" : "info.circle")
+                        .foregroundStyle(updates.phase == .failed ? Color.orange : Color.sea)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(updates.phase.title).fontWeight(.medium)
+                    if !app.canRestartForUpdate {
+                        footnote("Finish the current task or dismiss the dictation result before updating.")
+                    } else if updates.phase == .failed {
+                        footnote("Check your connection and try again. Your installed copy is unchanged.")
+                    } else if let date = updates.lastCheck {
+                        footnote("Last checked " + date.formatted(date: .abbreviated, time: .shortened))
+                    }
+                }
+            }
+        }.panel()
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Check for updates automatically")
+                Spacer()
+                Toggle("Check for updates automatically", isOn: Binding(get: { updates.checks }, set: updates.setChecks))
+                    .labelsHidden().accessibilityIdentifier("updates.automatic")
+            }
+            Divider()
+            HStack {
+                Text("Download and install on quit")
+                Spacer()
+                Toggle("Download and install on quit", isOn: Binding(
+                    get: { updates.checks && updates.downloads }, set: updates.setDownloads))
+                    .labelsHidden().accessibilityIdentifier("updates.install")
+            }.disabled(!updates.checks)
+            if !updates.checks {
+                footnote("Use Check now to look for a new release. Automatic checks are off.")
+            } else {
+                footnote("Sightline checks GitHub at launch and every four hours. " + (updates.downloads
+                    ? "Updates wait for you to quit, so Live and dictation can finish."
+                    : "The menu bar shows when a new release is available. You choose when to install it."))
+            }
+        }
+        .toggleStyle(.switch).controlSize(.small).disabled(!updates.enabled).panel()
+        if app.runtime.offline {
+            footnote("This demo simulates updates. No files are downloaded or installed.")
+        } else {
+            HStack {
+                Label("Signed updates", systemImage: "checkmark.shield").foregroundStyle(.secondary)
+                Spacer()
+                Link("Release notes ↗", destination: URL(string: "https://github.com/gu-xie/sightline/releases")!)
+            }.font(.callout)
+        }
     }
 
     @ViewBuilder private var setup: some View {

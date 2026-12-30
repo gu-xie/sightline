@@ -2,9 +2,11 @@
 
 A macOS menu bar companion for dictation, a voice conversation about one window, and supervised tasks in T3 Code. One app owns the microphone and both shortcuts.
 
-**[Download Sightline 0.1.1 for Apple silicon](https://github.com/gu-xie/sightline/releases/download/v0.1.1/Sightline-0.1.1-macos-arm64.dmg)** · [Release notes and checksum](https://github.com/gu-xie/sightline/releases/tag/v0.1.1)
+**[Download Sightline 0.1.2 for Apple silicon](https://github.com/gu-xie/sightline/releases/download/v0.1.2/Sightline-0.1.2-macos-arm64.dmg)** · [Release notes and checksum](https://github.com/gu-xie/sightline/releases/tag/v0.1.2)
 
 Requires macOS 14.2 or later and an Apple silicon Mac. Open the DMG, drag **Sightline** to **Applications**, eject the disk image, then open Sightline from Applications. Look for the waveform icon in your menu bar. Python and the media libraries are bundled. T3 Code is optional.
+
+**Upgrading from 0.1.0 or 0.1.1?** Quit Sightline and replace it in Applications once. Automatic updates begin with 0.1.2.
 
 | Shortcut | What happens |
 | --- | --- |
@@ -15,6 +17,12 @@ Requires macOS 14.2 or later and an Apple silicon Mac. Open the DMG, drag **Sigh
 ![Sightline dashboard in the offline demo, sharing a sample window and showing estimated costs and T3 threads](images/sightline.png)
 
 Sightline is an experimental fork of [disler/oai-video-agent](https://github.com/disler/oai-video-agent), inspired by [the original walkthrough](https://youtu.be/XZcVa0TcgEE). The native app uses OpenAI APIs directly and talks to T3 over MCP. It runs without herdr, pi, Superwhisper, an HTTP dashboard or a terminal multiplexer. The [upstream instructions](UPSTREAM.md), original apps and `justfile` remain for comparison. Those commands run the original project.
+
+## Updates
+
+The release app checks GitHub for stable updates at launch and every four hours while running. It downloads signed updates in the background and installs them when you quit. A down arrow in the menu bar indicates an update. To install sooner, finish any Live session or dictation and select the update in Sightline’s menu.
+
+Use **Check for Updates…** in the menu or **Settings → Updates → Check now** for a manual check. Settings shows your version and last check. Turn off **Download and install on quit** for notifications only, or turn off **Check for updates automatically** for manual checks only.
 
 ## Try it without an API key
 
@@ -93,10 +101,11 @@ The app can watch accepted work after Live ends. Uncertain launches are checked 
 - Estimates use [OpenAI pricing](https://developers.openai.com/api/docs/pricing) and [Live usage](https://developers.openai.com/api/docs/guides/voice-latency-cost?api=live). The [rate table](Sources/SightlineCore/Usage.swift) is versioned in source. A `~` marks missing or estimated usage. Check provider billing for actual charges.
 - The local SQLite database at `~/Library/Application Support/Sightline/usage.sqlite` stores usage and T3 operation metadata. Audio, screenshots, transcripts, task messages and replies stay out of that database. Preferences, including vocabulary and workspace settings, use macOS defaults. Credentials use Keychain.
 - Real sessions send audio, any explicitly shared window, and permitted tool context to OpenAI. Selected T3 actions go to the connected environment. Live and cleanup request `store: false`. Provider retention policies still apply. Stopping capture cannot recall previously transmitted data.
+- GitHub receives normal HTTPS request metadata such as your IP address and the updater’s user agent. The updater has no access to session content through Sightline and sends no API keys, audio, screenshots or T3 messages.
 
 ## Build from source
 
-Development requires the Swift 6 toolchain, Command Line Tools and [uv](https://docs.astral.sh/uv/). The first build downloads a managed Python 3.12 runtime and the locked WebRTC dependencies. Local builds are ad hoc signed.
+Development requires the Swift 6 toolchain, Command Line Tools and [uv](https://docs.astral.sh/uv/). The first build downloads the pinned [Sparkle](https://sparkle-project.org/) framework, a managed Python 3.12 runtime and the locked WebRTC dependencies. Local builds are ad hoc signed and do not contact the update feed.
 
 ```sh
 git clone https://github.com/gu-xie/sightline.git
@@ -114,6 +123,8 @@ To run the source build in demo mode instead, use `open -na "$PWD/dist/Sightline
 ```
 
 Verification requires ShellCheck and, on macOS, FFmpeg with libx264 and a graphical login session. It builds the release app with Swift warnings as errors, checks Python lint and formatting, exercises synthetic audio/video over a real local WebRTC connection and drives the production SwiftUI controls offline. Screenshots and an MP4 are written under `.build/proof.*/`. No desktop recording, API key or paid session is required. Linux runs the portable Swift core and Python transport suites with Swift 6, SQLite development headers and uv.
+
+On macOS, verification also upgrades a disposable app from a local signed feed and checks that disabled updates, older builds, mismatched apps and tampered files leave the installed copy alone.
 
 See [architecture and test coverage](docs/architecture.md) and the [transport protocol](Transport/README.md) for details and remaining hardware checks.
 

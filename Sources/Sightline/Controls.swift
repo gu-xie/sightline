@@ -216,6 +216,21 @@ struct MenuPanel: View {
                 }
             }.padding(.horizontal, 7)
             Divider()
+            if app.updates.enabled {
+                Button(action: app.updates.check) {
+                    HStack(spacing: 7) {
+                        Image(systemName: app.updates.hasUpdate ? "arrow.down.circle.fill" : "arrow.triangle.2.circlepath")
+                            .foregroundStyle(app.updates.hasUpdate ? Color.sea : Color.secondary)
+                        Text(app.updates.menuTitle)
+                        Spacer()
+                        if app.updates.phase == .checking { ProgressView().controlSize(.mini) }
+                        else if app.updates.hasUpdate { Image(systemName: "chevron.right").font(.caption) }
+                    }.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).padding(.horizontal, 7)
+                .disabled(!app.updates.canCheck || !app.canRestartForUpdate)
+                .accessibilityIdentifier("updates.menu")
+            }
             HStack {
                 Button("Dashboard") { app.open(.dashboard) }.buttonStyle(.plain)
                 Spacer()

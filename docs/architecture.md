@@ -49,6 +49,14 @@ The model gets only the intersection of its tool allowlist and the connected env
 
 Mutations are recorded locally before dispatch. A request ID is sent when supported. The ledger retains scope, operation type, thread/run IDs, stage, timestamps and unread state. It omits task text. Reconnection checks uncertain launches within the matching endpoint and project and refuses ambiguous results. Accepted operations can use a bounded long poll per run with delegated work settlement enabled. Dashboard updates and unread state do not require keeping a paid Live connection open.
 
+## Software updates
+
+Only packaged releases start [Sparkle](https://sparkle-project.org/). The native host calls `SoftwareUpdates.start` at launch, checks immediately if enabled, and lets Sparkle manage the four-hour schedule, preferences, verification, download and replacement. The menu and Settings observe the same updater. Scheduled releases appear in the menu bar without interrupting work. A manual check opens Sparkle’s update window.
+
+An update waits for normal quit. The coordinator also checks whether it is safe to relaunch when a user asks to install immediately, including if recording began after opening the update window. Live, dictation, a pending result, a device test, a credential write, a pending T3 decision or send, and privacy stops block a restart. Demo and proof runs simulate update status without starting the updater.
+
+The latest stable GitHub release hosts a [signed feed](https://github.com/gu-xie/sightline/releases/latest/download/appcast.xml) with one versioned download. The app pins the Ed25519 public key, requires its bundle identifier in the signed feed and checks the DMG signature before extraction. The [distribution guide](distribution.md) describes how to sign and publish the final stapled image.
+
 ## Verification boundaries
 
 Run `./scripts/verify.sh` in a macOS GUI login session. The script builds the bundle, verifies the local signature, runs Swift and Python tests and records the packaged app’s offline walkthrough. The proof renderer injects clicks into its own window and captures only its own native views. It uses synthetic devices and services. It does not capture the desktop or inject system-wide input.

@@ -40,6 +40,29 @@ import SightlineCore
             try await Task.sleep(for: .milliseconds(65))
             try surface.write(directory.appendingPathComponent("settings-\(section.rawValue).png"))
         }
+        try surface.click("Turn off automatic checks", x: 533, y: 281)
+        try await wait { !model.updates.checks }
+        try await capture("updates-manual", cycles: 8)
+        try surface.click("Turn on automatic checks", x: 533, y: 281)
+        try await wait { model.updates.checks }
+        try surface.click("Notify without downloading", x: 533, y: 328)
+        try await wait { !model.updates.downloads }
+        try await capture("updates-notify", cycles: 8)
+        try surface.click("Install on quit", x: 533, y: 328)
+        try await wait { model.updates.downloads }
+        model.updates.preview(.idle) { [weak model] in model?.canRestartForUpdate == true }
+        try await Task.sleep(for: .milliseconds(100))
+        try surface.click("Check now", x: 510, y: 140)
+        try await wait { model.updates.phase == .current }
+        try await capture("updates-current", cycles: 9)
+        model.updates.preview(.ready("0.2.0")) { [weak model] in model?.canRestartForUpdate == true }
+        try await Task.sleep(for: .milliseconds(100))
+        try await capture("updates-ready", cycles: 10)
+        surface.display(AnyView(MenuPanel(app: model, quit: {}).background(Color(nsColor: .windowBackgroundColor))),
+                        size: NSSize(width: 328, height: 320))
+        try await Task.sleep(for: .milliseconds(80))
+        try surface.write(directory.appendingPathComponent("menu-update.png"))
+        model.updates.preview(.current) { [weak model] in model?.canRestartForUpdate == true }
         model.beginChecks()
         guard let checks = model.checks else { throw Problem.invalidState("local test") }
         model.handle(.toggleLive)
@@ -90,7 +113,7 @@ import SightlineCore
         try surface.click("Unmute", x: 703, y: 163)
         try await wait { !model.state.muted && model.state.sharing }
         surface.display(AnyView(MenuPanel(app: model, quit: {}).background(Color(nsColor: .windowBackgroundColor))),
-                        size: NSSize(width: 328, height: 368))
+                        size: NSSize(width: 328, height: 404))
         try await Task.sleep(for: .milliseconds(70))
         try surface.write(directory.appendingPathComponent("menu.png"))
         try await frame("05-unmuted", cycles: 3)
