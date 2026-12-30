@@ -143,7 +143,11 @@ extension Coordinator {
                     }
                 }
                 endDictation(epoch, resume: true)
-                alert(error.localizedDescription)
+                if case .invalidRequest(let problem) = error as? ServiceError {
+                    showRejection(problem)
+                } else {
+                    alert(error.localizedDescription)
+                }
             }
         }
     }

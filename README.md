@@ -2,7 +2,7 @@
 
 A macOS menu bar companion for dictation, a voice conversation about one window, and supervised tasks in T3 Code. One app owns the microphone and both shortcuts.
 
-**[Download Sightline 0.1.2 for Apple silicon](https://github.com/gu-xie/sightline/releases/download/v0.1.2/Sightline-0.1.2-macos-arm64.dmg)** · [Release notes and checksum](https://github.com/gu-xie/sightline/releases/tag/v0.1.2)
+**[Download Sightline 0.1.3 for Apple silicon](https://github.com/gu-xie/sightline/releases/download/v0.1.3/Sightline-0.1.3-macos-arm64.dmg)** · [Release notes and checksum](https://github.com/gu-xie/sightline/releases/tag/v0.1.3)
 
 Requires macOS 14.2 or later and an Apple silicon Mac. Open the DMG, drag **Sightline** to **Applications**, eject the disk image, then open Sightline from Applications. Look for the waveform icon in your menu bar. Python and the media libraries are bundled. T3 Code is optional.
 
@@ -63,6 +63,12 @@ Right Control starts [GPT-Live 1.2 over WebRTC](https://developers.openai.com/ap
 With capture stopped, open **Settings → Live → Backend model** and choose GPT-6.3 Astra, GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Terra or GPT-6 Luna. Luna is the default. Your OpenAI API project needs access to both GPT-Live and the selected model. The choice applies to the next session. Dictation and T3 worker settings are independent.
 
 GPT-Live handles speech and quick exchanges such as “Can you hear me?” Sightline asks it to [delegate substantive questions](https://developers.openai.com/api/docs/guides/live-delegation) to the selected model and speak the result. The floating panel and **Dashboard → Activity** show when the backend actually receives work. You can turn off the local ready sound in **Settings → Live**.
+
+#### If Live won’t start
+
+An HTTP 400 means OpenAI rejected the startup request. It can have several causes. Sightline names the selected backend and shows guidance when OpenAI identifies a setting. Use **Copy details** on the alert to collect the app version, endpoint, model, HTTP status, recognized error code and parameter, and request IDs. The copy excludes API keys, recordings, transcripts, tool data, network addresses and raw error text.
+
+When OpenAI explicitly rejects a T3 tool definition, **Start without T3** starts one new voice session with the same selected backend. T3 stays connected. The next regular **Start Live** offers the available tools again. If OpenAI identifies a model access problem, check that the project has both GPT-Live and the selected backend enabled.
 
 #### If Live stays quiet
 

@@ -35,7 +35,7 @@ enum JSONNumber {
     }
 }
 
-public enum RouterModel: String, CaseIterable, Codable {
+public enum RouterModel: String, CaseIterable, Codable, Sendable {
     case luna = "gpt-6-luna"
     case terra = "gpt-6.1-terra"
     case sol = "gpt-6.2-sol"

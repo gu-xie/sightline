@@ -5,11 +5,12 @@ import FoundationNetworking
 
 public enum ServiceError: LocalizedError, Equatable {
     case noKey, invalidAudio, noSpeech, unauthorized, throttled, denied, network, invalidResponse, rejected(Int)
+    case invalidRequest(OpenAIRejection)
     /// Only undo a local reservation for an explicit client-side rejection.
     /// An interrupted request or a server error can still have incurred usage.
     public var explicitlyRejected: Bool {
         switch self {
-        case .denied, .unauthorized, .throttled: return true
+        case .denied, .unauthorized, .throttled, .invalidRequest: return true
         case .rejected(let code): return (400..<500).contains(code) && code != 408
         default: return false
         }
@@ -25,7 +26,8 @@ public enum ServiceError: LocalizedError, Equatable {
         case .denied: return "This project lacks access. Check model permissions."
         case .network: return "Couldn’t reach OpenAI. Check your connection and try again."
         case .invalidResponse: return "The service returned an unexpected response."
-        case .rejected(let status): return "OpenAI returned HTTP \(status). Check project access and configuration."
+        case .invalidRequest(let reason): return "\(reason.title)\n\(reason.guidance)"
+        case .rejected(let status): return "OpenAI returned HTTP \(status)."
         }
     }
 }
@@ -74,12 +76,14 @@ public final class OpenAIClient {
     }
     deinit { session.invalidateAndCancel() }
 
-    private func post(_ path: String, key: String, body: Data, type: String = "application/json",
+    private func post(_ operation: OpenAIRejection.Operation, key: String, body: Data, type: String = "application/json",
                       timeout: TimeInterval = 25) async throws -> JSONObject {
         guard !key.isEmpty, !key.contains(where: \.isWhitespace) else { throw ServiceError.noKey }
-        var request = URLRequest(url: URL(string: "https://api.openai.com/v1/" + path)!)
+        var request = URLRequest(url: URL(string: "https://api.openai.com/v1/" + operation.path)!)
         request.httpMethod = "POST"
         request.timeoutInterval = timeout
+        let clientID = UUID()
+        request.setValue(clientID.uuidString, forHTTPHeaderField: "X-Client-Request-Id")
         request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
         request.setValue(type, forHTTPHeaderField: "Content-Type")
         request.httpBody = body
@@ -91,6 +95,12 @@ public final class OpenAIClient {
         guard let http = response as? HTTPURLResponse else { throw ServiceError.invalidResponse }
         switch http.statusCode {
         case 200..<300: break
+        case 400, 422:
+            throw ServiceError.invalidRequest(.init(
+                operation: operation, status: http.statusCode, payload: payload,
+                requestID: http.value(forHTTPHeaderField: "x-request-id"), clientID: clientID,
+                mayCorrect: http.value(forHTTPHeaderField: "x-should-retry")?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "false"
+            ))
         case 401: throw ServiceError.unauthorized
         case 403, 404: throw ServiceError.denied
         case 429: throw ServiceError.throttled
@@ -103,8 +113,23 @@ public final class OpenAIClient {
     }
 
     public func connect(offer: String, configuration: LiveConfiguration, key: String) async throws -> String {
-        let data = try JSONSerialization.data(withJSONObject: configuration.request(offer: offer))
-        let object = try await post("live/sessions", key: key, body: data)
+        func submit(omitting field: OpenAIRejection.Tuning? = nil) async throws -> JSONObject {
+            try Task.checkCancellation()
+            let request = configuration.request(offer: offer, omitting: field)
+            let body = try JSONSerialization.data(withJSONObject: request)
+            return try await post(.live(configuration.router), key: key, body: body)
+        }
+        let object: JSONObject
+        do {
+            object = try await submit()
+        } catch ServiceError.invalidRequest(let reason) {
+            // Only before a session exists. Never change model, tool grants, audio
+            // policy, spend limits, storage policy or billing tier to get a 2xx.
+            guard let field = reason.correction, field != .wake || configuration.standby > 0 else {
+                throw ServiceError.invalidRequest(reason)
+            }
+            object = try await submit(omitting: field)
+        }
         guard let transport = object["transport"] as? JSONObject, let answer = transport["sdp"] as? String,
               !answer.isEmpty else { throw ServiceError.invalidResponse }
         return answer
@@ -170,7 +195,7 @@ public final class OpenAIClient {
         append("Content-Type: audio/wav\r\n\r\n")
         form.append(try Wave.encode(pcm))
         append("\r\n--\(boundary)--\r\n")
-        let object = try await post("audio/transcriptions", key: key, body: form,
+        let object = try await post(.dictation, key: key, body: form,
                                     type: "multipart/form-data; boundary=\(boundary)", timeout: 75)
         guard let text = object["text"] as? String else { throw ServiceError.invalidResponse }
         let result = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -194,7 +219,7 @@ public final class OpenAIClient {
             "instructions": Self.cleanupInstructions,
             "input": text
         ]
-        let object = try await post("responses", key: key, body: JSONSerialization.data(withJSONObject: body))
+        let object = try await post(.cleanup, key: key, body: JSONSerialization.data(withJSONObject: body))
         let cost = Self.responseCost(from: object["usage"])
         let status = object["status"] as? String
         guard status != nil || cost != nil else { throw ServiceError.invalidResponse }

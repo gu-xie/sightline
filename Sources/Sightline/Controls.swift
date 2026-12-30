@@ -97,7 +97,23 @@ struct Notice: View {
         if let text = app.issue {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                Text(text).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                if let problem = app.requestProblem {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(problem.title).font(.callout.weight(.semibold))
+                        Text(problem.guidance).font(.system(size: 12))
+                        HStack(spacing: 12) {
+                            if problem.rejectedTools && !app.state.isBusy && !app.hub.tools.isEmpty {
+                                Button("Start without T3", action: app.startWithoutThreadTools)
+                                    .help("Start one Live session without T3 tools. Your backend stays the same.")
+                            }
+                            Button("Copy details", action: app.copyRequestDetails)
+                                .help("Copy the request ID and technical details. Audio, transcripts and API keys are excluded.")
+                                .accessibilityIdentifier("request.copy")
+                        }.buttonStyle(.link).font(.callout)
+                    }.fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(text).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                }
                 Spacer(minLength: 0)
                 SymbolButton("Dismiss", "xmark") { app.issue = nil }
             }
@@ -154,7 +170,7 @@ struct MenuPanel: View {
                 Text("Sightline").font(.system(size: 15, weight: .semibold))
                 Spacer()
                 if app.runtime.offline { OfflineBadge() }
-                else { DotLabel(label: app.status, color: app.state.isBusy ? .orange : .secondary) }
+                else { DotLabel(label: app.status, color: app.state.isBusy || app.requestProblem != nil ? .orange : .secondary) }
             }.padding(.horizontal, 5)
             Notice(app: app)
             if app.checks != nil {
@@ -202,7 +218,8 @@ struct MenuPanel: View {
                             Image(systemName: "bubble.left.and.bubble.right")
                             Text("T3 Code")
                             Spacer()
-                            Text(app.hub.unread.isEmpty ? app.hub.projectName : "\(app.hub.unread.count) updates")
+                            Text(app.state.live.connected && app.liveTools.isEmpty ? "Off for this session" :
+                                 app.hub.unread.isEmpty ? app.hub.projectName : "\(app.hub.unread.count) updates")
                                 .lineLimit(1).foregroundStyle(.secondary)
                             Image(systemName: "chevron.right").font(.caption2)
                         }

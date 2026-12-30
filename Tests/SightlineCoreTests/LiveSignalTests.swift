@@ -94,8 +94,9 @@ final class LiveSignalTests: XCTestCase {
                 let config = try XCTUnwrap(delegation["responses"] as? JSONObject)
                 XCTAssertEqual(config["model"] as? String, identifier)
                 XCTAssertEqual((config["reasoning"] as? JSONObject)?["effort"] as? String, "low")
-                XCTAssertEqual(config["tool_choice"] as? String, "none")
-                XCTAssertTrue((config["tools"] as? [JSONObject])?.isEmpty == true)
+                XCTAssertNil(config["tool_choice"])
+                XCTAssertNil(config["tools"])
+                XCTAssertNil(config["parallel_tool_calls"])
                 XCTAssertTrue((session["instructions"] as? String)?.contains(model.displayName) == true)
             }
         }

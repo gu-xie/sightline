@@ -32,7 +32,10 @@ final class Coordinator {
     var hasKey = false
     var isSavingKey = false
     var ledgerHealthy = true
-    var issue: String?
+    var issue: String? {
+        didSet { requestProblem = nil }
+    }
+    private(set) var requestProblem: OpenAIRejection?
     var statusNote: String?
     var activity: [ActivityEntry] = []
     var records: [UsageRecord] = []
@@ -141,6 +144,7 @@ final class Coordinator {
         if state.dictation == .listening { return "Listening" }
         if state.dictation == .transcribing { return "Transcribing" }
         if state.live.connected && state.muted { return "Mic muted" }
+        if requestProblem != nil && !state.isBusy { return "Needs attention" }
         return state.live.title
     }
 
@@ -347,6 +351,23 @@ final class Coordinator {
     func alert(_ text: String) {
         issue = text
         toast(text, "exclamationmark.triangle.fill")
+    }
+
+    func showRejection(_ problem: OpenAIRejection) {
+        issue = "\(problem.title)\n\(problem.guidance)"
+        requestProblem = problem
+        log(problem.title, "exclamationmark.triangle")
+        toast(problem.title + " · See the menu for details", "exclamationmark.triangle.fill")
+    }
+
+    func copyRequestDetails() {
+        guard let problem = requestProblem else { return }
+        guard !runtime.offline else { toast("Simulated copy", "doc.on.doc"); return }
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Development"
+        let text = "Sightline \(version)\n" + problem.details
+        let board = NSPasteboard.general
+        board.clearContents()
+        toast(board.setString(text, forType: .string) ? "Request details copied" : "Clipboard unavailable", "doc.on.doc")
     }
 
     func storageFailed() {

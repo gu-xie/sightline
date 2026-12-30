@@ -394,9 +394,16 @@ class MockOpenAIServer:
     """Loopback-only HTTP/1.1 mock OpenAI server owning answering aiortc sessions."""
 
     def __init__(
-        self, *, api_key: str, transcript_text: str, wait_for_input: bool = False
+        self,
+        *,
+        api_key: str,
+        transcript_text: str,
+        wait_for_input: bool = False,
+        reject_live: str | None = None,
     ) -> None:
         self.wait_for_input = wait_for_input
+        self.reject_live = reject_live
+        self.rejections = 0
         self.api_key = api_key
         self.transcript_text = transcript_text
         self.shutdown_event = asyncio.Event()
@@ -462,6 +469,45 @@ class MockOpenAIServer:
         except ValueError as exc:
             return 400, {"error": {"message": str(exc)}}
 
+        delegation = session_cfg.get("delegation") or {}
+        backend = delegation.get("responses") or {}
+        if self.reject_live and self.rejections == 0:
+            if (
+                session_cfg.get("model") != "gpt-live-1.2"
+                or backend.get("model") != "gpt-6.2-sol"
+                or not backend.get("tools")
+                or backend.get("parallel_tool_calls") is not False
+                or session_cfg.get("store") is not False
+                or delegation.get("acknowledgement_delay_ms") != 400
+            ):
+                return 422, {"error": {"message": "Missing initial Sol configuration"}}
+            self.rejections += 1
+            code, param = {
+                "timing": (
+                    "unknown_parameter",
+                    "session.delegation.acknowledgement_delay_ms",
+                ),
+                "tools": (
+                    "invalid_function_parameters",
+                    "session.delegation.responses.tools[0].parameters",
+                ),
+                "unknown": ("unrecognized_error", "unexpected-private-field"),
+            }[self.reject_live]
+            return 400, {
+                "error": {
+                    "code": code,
+                    "param": param,
+                    "message": "sensitive-provider-content",
+                }
+            }
+        if self.reject_live == "timing" and "acknowledgement_delay_ms" in delegation:
+            return 400, {"error": {"message": "Unchanged offer"}}
+        if self.reject_live == "tools" and any(
+            field in backend
+            for field in ("tools", "tool_choice", "parallel_tool_calls")
+        ):
+            return 400, {"error": {"message": "Expected tool-free offer"}}
+
         self._session_counter += 1
         sess = _AnsweringSession(
             f"sess_loopback_{self._session_counter}", wait_for_input=self.wait_for_input
@@ -479,12 +525,8 @@ class MockOpenAIServer:
                 }
             }
 
-        delegation = session_cfg.get("delegation") or {}
-        responses_cfg = delegation.get("responses") or {}
         tools = [
-            t.get("name")
-            for t in (responses_cfg.get("tools") or [])
-            if isinstance(t, dict)
+            t.get("name") for t in (backend.get("tools") or []) if isinstance(t, dict)
         ]
 
         self.live_requests.append(
@@ -494,7 +536,7 @@ class MockOpenAIServer:
                 "store": session_cfg.get("store"),
                 "wake_policy": session_cfg.get("wake_policy"),
                 "idle_timeout_s": session_cfg.get("idle_timeout_s"),
-                "router_model": responses_cfg.get("model"),
+                "router_model": backend.get("model"),
                 "tools": tools,
                 "offer_has_audio": "m=audio" in offer_sdp,
                 "offer_has_video": "m=video" in offer_sdp,
@@ -600,6 +642,7 @@ class MockOpenAIServer:
 
     def _state_snapshot(self) -> dict[str, Any]:
         return {
+            "rejections": self.rejections,
             "live_requests": list(self.live_requests),
             "transcriptions": list(self.transcriptions),
             "responses_requests": list(self.responses_requests),
@@ -747,6 +790,7 @@ async def _run(args: argparse.Namespace) -> int:
         api_key=args.api_key,
         transcript_text=args.transcript,
         wait_for_input=args.wait_for_input,
+        reject_live=args.reject_live,
     )
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -795,6 +839,7 @@ def main() -> int:
     )
     parser.add_argument("--api-key", default="sk-loopback-test-key")
     parser.add_argument("--wait-for-input", action="store_true")
+    parser.add_argument("--reject-live", choices=["timing", "tools", "unknown"])
     parser.add_argument("--transcript", default="Check the trail map elevation units.")
     args = parser.parse_args()
     try:

@@ -118,12 +118,16 @@ SIGHTLINE_TEST_BUNDLE="$installed" swift test -Xswiftc -warnings-as-errors --fil
 grep -q 'testCompleteLoopbackLiveAudioVideoDictationToolAndUsage.*passed' "$stage/loopback.log"
 grep -q 'testFirstTurnNeedsRealUplinkBeforeAstraReply.*passed' "$stage/loopback.log"
 grep -q 'testUnauthorizedOpenAIKeyZerosLiveChargeAndReapsBridge.*passed' "$stage/loopback.log"
+grep -q 'testSolCorrectsOnlyRejectedTimingBeforeConnecting.*passed' "$stage/loopback.log"
+grep -q 'testSolWithoutT3RequiresExplicitChoiceAfterToolRejection.*passed' "$stage/loopback.log"
+grep -q 'testUnknownSolRejectionStopsWithoutRetryOrCharge.*passed' "$stage/loopback.log"
 open -g -n -W "$installed" --args --proof "$stage/proof"
 test -s "$stage/proof/13-history.png"
 test -s "$stage/proof/03-thinking.png"
 test -s "$stage/proof/compact-dark.png"
 test -s "$stage/proof/updates-ready.png"
 test -s "$stage/proof/menu-update.png"
+test -s "$stage/proof/live-rejection.png"
 codesign --verify --strict --deep "$installed"
 if [[ -n "${NOTARY_PROFILE:-}" ]]; then
     # Never retry a submission automatically. Apple can accept an upload even

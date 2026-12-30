@@ -288,7 +288,8 @@ private final class LiveServerHandle {
     private let stdinPipe: Pipe
     private let session: URLSession
 
-    init(python: URL, script: URL, apiKey: String, transcript: String, waitForInput: Bool = false) throws {
+    init(python: URL, script: URL, apiKey: String, transcript: String,
+         waitForInput: Bool = false, rejectLive: String? = nil) throws {
         let stdinP = Pipe()
         let stdoutP = Pipe()
         let stderrP = Pipe()
@@ -299,7 +300,7 @@ private final class LiveServerHandle {
             "-s", "-E", "-B", "-u", script.path,
             "--api-key", apiKey,
             "--transcript", transcript,
-        ] + (waitForInput ? ["--wait-for-input"] : [])
+        ] + (waitForInput ? ["--wait-for-input"] : []) + (rejectLive.map { ["--reject-live", $0] } ?? [])
         proc.environment = [
             "PATH": "/usr/bin:/bin",
             "LANG": "C.UTF-8",
@@ -590,6 +591,93 @@ final class LoopbackTests: XCTestCase {
     }
 
     // MARK: - Complete End-to-End Loopback Test
+
+    func testSolCorrectsOnlyRejectedTimingBeforeConnecting() async throws {
+        try await exerciseSolRejection("timing")
+    }
+
+    func testSolWithoutT3RequiresExplicitChoiceAfterToolRejection() async throws {
+        try await exerciseSolRejection("tools")
+    }
+
+    func testUnknownSolRejectionStopsWithoutRetryOrCharge() async throws {
+        try await exerciseSolRejection("unknown")
+    }
+
+    private func exerciseSolRejection(_ mode: String) async throws {
+        let paths = try resolveBridgePaths()
+        let wrapper = try makeLoopbackBridgeWrapper(
+            targetBridge: paths.script, metaOutput: tempDir.appendingPathComponent("sol.json"))
+        let srv = try LiveServerHandle(python: resolveServerPython(fallback: paths.python),
+                                       script: liveServerScript, apiKey: Self.testAPIKey,
+                                       transcript: Self.expectedTranscript, waitForInput: true, rejectLive: mode)
+        self.server = srv
+        let mic = SimulatedAudioDevice()
+        let runtime = Runtime(offline: true, microphone: mic, screen: SimulatedScreenDevice(),
+                              api: makeLoopbackOpenAIClient(port: srv.port), threads: SampleThreads(),
+                              windows: { [] }, makeBridge: { LiveBridge(python: paths.python, script: wrapper) },
+                              readKey: { Self.testAPIKey })
+        let ledger = try Ledger()
+        let app = Coordinator(runtime: runtime, ledger: ledger)
+        defer { app.shutDown() }
+        app.preferences.project = ""
+        app.preferences.router = .sol
+        app.preferences.readySound = false
+        await app.prepare()
+        XCTAssertEqual(app.hub.projectName, "Scratch")
+        XCTAssertFalse(app.hub.tools.isEmpty)
+        var keys = GestureMachine()
+        XCTAssertNil(keys.feed(.down(.control), at: 1))
+        app.handle(try XCTUnwrap(keys.feed(.up(.control), at: 1.1)))
+        if mode != "timing" {
+            try await waitUntil(timeout: 8, "Sol HTTP 400") { app.state.live == .off && app.requestProblem != nil }
+            let problem = try XCTUnwrap(app.requestProblem)
+            XCTAssertTrue(app.issue?.contains("Sol") == true)
+            XCTAssertTrue(app.issue?.contains("HTTP 400") == true)
+            XCTAssertEqual(app.status, "Needs attention")
+            XCTAssertTrue(problem.details.contains("gpt-6.2-sol"))
+            XCTAssertFalse(problem.details.contains("sensitive-provider-content"))
+            XCTAssertFalse(problem.details.contains("unexpected-private-field"))
+            XCTAssertTrue(app.hasKey)
+            XCTAssertFalse(mic.running)
+            XCTAssertNil(app.bridge)
+            XCTAssertTrue(try ledger.usage().isEmpty)
+            XCTAssertEqual(LoopbackOpenAIURLProtocol.snapshot().paths, ["/v1/live/sessions"])
+            app.startWithoutThreadTools()
+            if mode == "unknown" {
+                XCTAssertEqual(app.state.live, .off)
+                app.issue = nil
+                XCTAssertNil(app.requestProblem)
+                XCTAssertEqual(app.status, "Ready")
+                return
+            }
+            XCTAssertEqual(app.state.live, .connecting)
+        }
+        try await waitUntil(timeout: 10, "Sol reply over a real WebRTC connection") {
+            app.state.live == .live && app.livePhase == .speaking && mic.playedNonZeroChunks > 2
+        }
+        let state = try await srv.fetchState()
+        XCTAssertEqual(state["rejections"] as? Int, 1)
+        let accepted = try XCTUnwrap(state["live_requests"] as? [JSONObject])
+        XCTAssertEqual(accepted.count, 1)
+        let session = try XCTUnwrap(accepted.first)
+        XCTAssertEqual(session["router_model"] as? String, "gpt-6.2-sol")
+        XCTAssertEqual(session["store"] as? Bool, false)
+        XCTAssertEqual(session["idle_timeout_s"] as? Int, 30)
+        XCTAssertEqual((session["wake_policy"] as? JSONObject)?["vad_threshold"] as? Double, 0.35)
+        let offered = try XCTUnwrap(session["tools"] as? [String])
+        XCTAssertEqual(Set(offered), mode == "tools" ? [] : Set(app.hub.tools.map(\.rawValue)))
+        XCTAssertEqual(Set(offered), Set(app.liveTools.map(\.rawValue)))
+        XCTAssertTrue(app.hub.connected)
+        XCTAssertNil(app.issue)
+        XCTAssertNil(app.requestProblem)
+        XCTAssertEqual(app.liveRouter, .sol)
+        XCTAssertEqual(LoopbackOpenAIURLProtocol.snapshot().paths, Array(repeating: "/v1/live/sessions", count: 2))
+        app.handle(.toggleLive)
+        try await waitUntil(timeout: 4, "Sol close") { app.state.live == .off }
+        XCTAssertEqual(try ledger.usage().map(\.router), [.sol])
+        XCTAssertFalse(mic.running)
+    }
 
     func testFirstTurnNeedsRealUplinkBeforeAstraReply() async throws {
         let paths = try resolveBridgePaths()

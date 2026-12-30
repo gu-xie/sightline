@@ -43,6 +43,12 @@ GPT-Live 1.2 owns the WebRTC voice track. The selected Responses backend handles
 
 The ready sound plays locally after the microphone delivers its first packet. The [signal monitor](../Sources/SightlineCore/LiveSignal.swift) separates microphone levels, input transcript events, backend requests, spoken captions and received reply audio. It stores no spoken text. Audio levels are hints and never decide which frames are transmitted. Ten seconds without input packets while the microphone should be streaming stops Live. Quiet packets, mute and dictation do not trigger that timeout.
 
+### Startup errors
+
+The HTTP client handles [request errors](https://developers.openai.com/api/docs/guides/error-codes) before accepting a WebRTC answer. When an HTTP 400 explicitly identifies an unsupported acknowledgement delay, speech threshold or reasoning effort, the client can submit one corrected offer with that setting omitted. The corrected offer keeps the same SDP, models, standby policy, storage choice, billing tier, token cap and tool permissions. A cancellation or a no-retry header stops recovery. Ambiguous errors, failed connections, recordings, tool calls and established sessions never use this path.
+
+A terminal rejection releases the local cost reservation. An ambiguous failure after the corrected offer keeps the estimate. An explicit T3 schema rejection offers a separate, user-initiated session without thread tools. The UI retains only known fields and [request IDs](https://developers.openai.com/api/reference/overview) in memory until dismissal or the next start. The request body and provider message stay out of the alert and clipboard.
+
 ## T3 authorization and recovery
 
 The model gets only the intersection of its tool allowlist and the connected environment’s advertised capabilities. The host resolves aliases to real IDs. Thread titles and assistant replies are untrusted content. Launches, sends, interruptions, question responses and reply sharing require a review tied to the same session and workspace. A stale approval cannot be applied to a different proposal. Stopping Live cancels pending reviews. Existing work remains in T3.

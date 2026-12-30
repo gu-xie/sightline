@@ -18,9 +18,15 @@ extension Coordinator {
         }
     }
 
-    private func startLive(sharing selection: CaptureWindow? = nil) {
+    func startWithoutThreadTools() {
+        guard requestProblem?.rejectedTools == true, !state.isBusy else { return }
+        startLive(includeThreadTools: false)
+    }
+
+    private func startLive(sharing selection: CaptureWindow? = nil, includeThreadTools: Bool = true) {
         guard preflight(reserve: LiveMeter.initialization), let epoch = state.startLive() else { return }
-        let options = LiveConfiguration(router: preferences.router, standby: preferences.standby, tools: hub.tools)
+        let options = LiveConfiguration(router: preferences.router, standby: preferences.standby,
+                                        tools: includeThreadTools ? hub.tools : [])
         liveMilestones = []
         readyCuePending = preferences.readySound
         liveTools = Set(options.tools)
@@ -97,7 +103,9 @@ extension Coordinator {
                 }
                 if error is LedgerError { storageFailed() }
                 stopLive()
-                if let service = error as? ServiceError, service == .denied {
+                if case .invalidRequest(let problem) = error as? ServiceError {
+                    showRejection(problem)
+                } else if let service = error as? ServiceError, service == .denied {
                     alert("OpenAI denied access. Check GPT-Live and \(options.router.displayName) access for your API project.")
                 } else {
                     alert(error is ServiceError || error is KeyVault.Failure ? error.localizedDescription :

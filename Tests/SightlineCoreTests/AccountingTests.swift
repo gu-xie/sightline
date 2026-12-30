@@ -11,6 +11,127 @@ final class AccountingTests: XCTestCase {
         super.tearDown()
     }
 
+    func testLiveCorrectionChangesOnlyOneRejectedParameter() async throws {
+        let api = stubbedAPI()
+        for parameter in ["session.wake_policy.vad_threshold", "session.delegation.acknowledgement_delay_ms",
+                          "session.delegation.responses.reasoning.effort"] {
+            var offers = [JSONObject]()
+            var clientIDs = Set<String>()
+            AccountingStub.respond { request in
+                if let id = request.value(forHTTPHeaderField: "X-Client-Request-Id"), UUID(uuidString: id) != nil {
+                    clientIDs.insert(id)
+                }
+                guard let offer = try? JSONSerialization.jsonObject(with: request.bodyData) as? JSONObject
+                else { return (500, "{}") }
+                offers.append(offer)
+                if offers.count == 1 {
+                    return (400, #"{"error":{"code":"unsupported_parameter","param":"\#(parameter)"}}"#)
+                }
+                return (201, #"{"transport":{"sdp":"answer"}}"#)
+            }
+            let answer = try await api.connect(offer: "offer", configuration: .init(router: .sol, tools: VoiceTool.allCases), key: "fixture")
+            XCTAssertEqual(answer, "answer")
+            XCTAssertEqual(offers.count, 2)
+            XCTAssertEqual(clientIDs.count, 2)
+            var expected = try XCTUnwrap(offers.first)
+            var session = try XCTUnwrap(expected["session"] as? JSONObject)
+            if parameter.hasSuffix("vad_threshold") {
+                session["wake_policy"] = ["type": "speech"]
+            } else {
+                var delegation = try XCTUnwrap(session["delegation"] as? JSONObject)
+                if parameter.hasSuffix("effort") {
+                    var responses = try XCTUnwrap(delegation["responses"] as? JSONObject)
+                    responses.removeValue(forKey: "reasoning")
+                    delegation["responses"] = responses
+                } else {
+                    delegation.removeValue(forKey: "acknowledgement_delay_ms")
+                }
+                session["delegation"] = delegation
+            }
+            expected["session"] = session
+            let actual = try XCTUnwrap(offers.last)
+            XCTAssertEqual(try JSONSerialization.data(withJSONObject: actual, options: .sortedKeys),
+                           try JSONSerialization.data(withJSONObject: expected, options: .sortedKeys))
+        }
+    }
+
+    func testAmbiguousOrSensitiveRejectionsNeverTriggerLiveRetries() async throws {
+        let api = stubbedAPI()
+        let cases: [(Int, String)] = [
+            (400, "not JSON"),
+            (400, #"{"error":{"type":"invalid_request_error","message":"private-words"}}"#),
+            (400, #"{"error":{"code":"unsupported_parameter","param":"session.store"}}"#),
+            (400, #"{"error":{"code":"unsupported_parameter","param":"session.delegation.responses.service_tier"}}"#),
+            (400, #"{"error":{"code":"unsupported_parameter","param":"session.delegation.responses.model"}}"#),
+            (400, #"{"error":{"code":"unsupported_parameter","param":"session.delegation.responses.tools"}}"#),
+            (400, #"{"error":{"code":"unsupported_parameter","param":"session.delegation.responses.parallel_tool_calls"}}"#),
+            (400, #"{"error":{"code":"unknown_parameter","param":"session.wake_policy.vad_threshold"}}"#),
+            (400, #"{"error":{"code":"content_policy_violation","param":"session.delegation.acknowledgement_delay_ms"}}"#),
+            (422, #"{"error":{"code":"unknown_parameter","param":"session.delegation.acknowledgement_delay_ms"}}"#),
+            (500, #"{"error":{"code":"unknown_parameter","param":"session.delegation.acknowledgement_delay_ms"}}"#)
+        ]
+        for (status, body) in cases {
+            var calls = 0
+            AccountingStub.respond { _ in calls += 1; return (status, body) }
+            do {
+                _ = try await api.connect(offer: "private-sdp", configuration: .init(router: .sol, standby: 0), key: "fixture")
+                XCTFail("Expected rejection")
+            } catch let error as ServiceError {
+                XCTAssertEqual(error.explicitlyRejected, status == 400 || status == 422)
+                XCTAssertFalse(error.localizedDescription.contains("private-"))
+            }
+            XCTAssertEqual(calls, 1)
+        }
+    }
+
+    func testSecondRejectionStopsAndDictationIsNeverResent() async throws {
+        let api = stubbedAPI()
+        var requests = 0
+        AccountingStub.respond { _ in
+            requests += 1
+            return (400, #"{"error":{"code":"unknown_parameter","param":"session.delegation.acknowledgement_delay_ms","message":"private words"}}"#)
+        }
+        do {
+            _ = try await api.connect(offer: "offer", configuration: .init(router: .sol), key: "fixture")
+            XCTFail("Expected a rejection after one correction")
+        } catch ServiceError.invalidRequest(let problem) {
+            XCTAssertTrue(problem.title.contains("GPT-6.2 Sol"))
+            XCTAssertFalse(problem.details.contains("private words"))
+        }
+        XCTAssertEqual(requests, 2)
+        do {
+            _ = try await api.transcribe(pcm: Data(count: 4800), vocabulary: "private words", key: "fixture")
+            XCTFail("Expected a transcription rejection")
+        } catch ServiceError.invalidRequest(let problem) {
+            XCTAssertTrue(problem.title.contains("Dictation"))
+            XCTAssertFalse(problem.details.contains("private words"))
+            XCTAssertNil(problem.correction)
+        }
+        XCTAssertEqual(requests, 3)
+    }
+
+    func testRejectionDetailsUseOnlyKnownFieldsAndValidRequestIdentifiers() {
+        let requestID = "req_" + String(repeating: "abcd", count: 8)
+        func parse(_ json: String, id: String? = nil, correct: Bool = true) -> OpenAIRejection {
+            .init(operation: .live(.sol), status: 400, payload: Data(json.utf8),
+                  requestID: id, clientID: UUID(), mayCorrect: correct)
+        }
+        let rejected = parse(#"{"error":{"code":"invalid_function_parameters","param":"tools[3].parameters","message":"private-message"}}"#, id: requestID)
+        XCTAssertTrue(rejected.rejectedTools)
+        XCTAssertTrue(rejected.details.contains(requestID))
+        XCTAssertTrue(rejected.details.contains("session.delegation.responses.tools"))
+        let secret = parse(#"{"error":{"param":"session.model.private-field","code":"private-key","message":"private-text"}}"#, id: "req_private")
+        XCTAssertNil(secret.parameter)
+        XCTAssertNil(secret.code)
+        XCTAssertNil(secret.requestID)
+        let known = #"{"error":{"code":"unknown_parameter","message":"Unknown parameter: 'session.wake_policy.vad_threshold'. private-message"}}"#
+        XCTAssertEqual(parse(known).correction, .wake)
+        XCTAssertNil(parse(known, correct: false).correction)
+        for item in [rejected, secret, parse(known), parse(String(repeating: "private-", count: 8193))] {
+            XCTAssertFalse((item.details + item.title + item.guidance + String(describing: item)).contains("private"))
+        }
+    }
+
     func testTranscribeWithUsageValidatesDurationField() async throws {
         let pcm = Data(repeating: 2, count: Wave.bytesPerSecond)
         let api = stubbedAPI()

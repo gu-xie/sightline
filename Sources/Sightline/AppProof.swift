@@ -63,6 +63,26 @@ import SightlineCore
         try await Task.sleep(for: .milliseconds(80))
         try surface.write(directory.appendingPathComponent("menu-update.png"))
         model.updates.preview(.current) { [weak model] in model?.canRestartForUpdate == true }
+        let savedActivity = model.activity
+        await model.hub.select("")
+        let rejected = OpenAIRejection(operation: .live(.sol), status: 400,
+                                      payload: Data(#"{"error":{"code":"invalid_function_parameters","param":"tools[0].parameters"}}"#.utf8),
+                                      requestID: nil, clientID: UUID(), mayCorrect: false)
+        model.showRejection(rejected)
+        surface.display(AnyView(MenuPanel(app: model, quit: {}).background(Color(nsColor: .windowBackgroundColor))),
+                        size: NSSize(width: 328, height: 430))
+        try await Task.sleep(for: .milliseconds(100))
+        try await capture("live-rejection", cycles: 20)
+        let originalToast = model.toast
+        var simulatedCopy = false
+        model.toast = { text, _ in simulatedCopy = text == "Simulated copy" }
+        try surface.click("Copy safe details", x: 185, y: 129)
+        try await wait { simulatedCopy }
+        model.toast = originalToast
+        try surface.click("Dismiss rejection", x: 293, y: 74)
+        try await wait { model.issue == nil && model.requestProblem == nil }
+        model.activity = savedActivity
+        await model.hub.select(model.preferences.project)
         model.beginChecks()
         guard let checks = model.checks else { throw Problem.invalidState("local test") }
         model.handle(.toggleLive)

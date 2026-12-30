@@ -29,9 +29,10 @@ final class DelegationTests: XCTestCase {
         let session = try XCTUnwrap(LiveConfiguration().request(offer: "sdp")["session"] as? JSONObject)
         let delegation = try XCTUnwrap(session["delegation"] as? JSONObject)
         let backend = try XCTUnwrap(delegation["responses"] as? JSONObject)
-        XCTAssertEqual(backend["tool_choice"] as? String, "none")
+        XCTAssertNil(backend["tool_choice"])
+        XCTAssertNil(backend["parallel_tool_calls"])
         XCTAssertEqual(backend["service_tier"] as? String, "default")
-        XCTAssertEqual((backend["tools"] as? [JSONObject])?.count, 0)
+        XCTAssertNil(backend["tools"])
         XCTAssertTrue((session["instructions"] as? String)?.contains("unavailable") == true)
     }
 }
