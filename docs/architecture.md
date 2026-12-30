@@ -37,6 +37,12 @@ flowchart LR
 4. The coordinator checks separate Live, dictation and screen generation numbers before accepting delayed work. Starting dictation pauses Live and invalidates the current screen source. A stopped or superseded operation cannot restart the camera-free window feed. Stopping Live locally takes priority over collecting final usage.
 5. A ledger reservation precedes each billed request. The Live meter interpolates between cumulative reports and deduplicates backend usage by response ID. Explicit rejection releases an estimate. An ambiguous disconnect leaves an estimate. History uses the local calendar date at session start. The daily and session limits are local safeguards, so protect the provider account independently.
 
+## Live feedback
+
+GPT-Live 1.2 owns the WebRTC voice track. The selected Responses backend handles delegated questions, including vision requests without a T3 connection. It stays fixed for a session so metering and History retain the correct rates. GPT-Live decides when to delegate. A recorded backend request confirms the handoff.
+
+The ready sound plays locally after the microphone delivers its first packet. The [signal monitor](../Sources/SightlineCore/LiveSignal.swift) separates microphone levels, input transcript events, backend requests, spoken captions and received reply audio. It stores no spoken text. Audio levels are hints and never decide which frames are transmitted. Ten seconds without input packets while the microphone should be streaming stops Live. Quiet packets, mute and dictation do not trigger that timeout.
+
 ## T3 authorization and recovery
 
 The model gets only the intersection of its tool allowlist and the connected environment’s advertised capabilities. The host resolves aliases to real IDs. Thread titles and assistant replies are untrusted content. Launches, sends, interruptions, question responses and reply sharing require a review tied to the same session and workspace. A stale approval cannot be applied to a different proposal. Stopping Live cancels pending reviews. Existing work remains in T3.
@@ -49,7 +55,7 @@ Run `./scripts/verify.sh` in a macOS GUI login session. The script builds the bu
 
 - [Session simulation](../Tests/SightlineCoreTests/StateTests.swift) checks 2,000 deterministic seeds with 180 transitions each, including stale and out-of-order callbacks.
 - [Transport tests](../Transport/tests/test_transport.py) negotiate real local WebRTC, decode audio and video, and exercise pause, replacement, backlog and shutdown.
-- [App loopback](../Tests/SightlineTests/LoopbackTests.swift) drives the real controller, OpenAI client and bridge through a local responder with synthetic media. The verification script sets `SIGHTLINE_TEST_BUNDLE` to test the embedded peer.
+- [App loopback](../Tests/SightlineTests/LoopbackTests.swift) drives the real controller, OpenAI client and bridge through a local responder with synthetic media. The first-turn test withholds recognition and reply audio until the peer decodes eight non-silent Opus frames. It checks the Astra request and usage without a T3 connection. The verification script sets `SIGHTLINE_TEST_BUNDLE` to test the embedded peer.
 - [T3 wire tests](../Tests/SightlineTests/T3WireTests.swift) drive the thread controller and MCP client across HTTP with synthetic authorization, lost responses, expired sessions and interrupted or queued work.
 - The portable Swift core and Python transport tests run on Linux. AppKit, ScreenCaptureKit, the Swift T3 client and the bundled application require macOS.
 

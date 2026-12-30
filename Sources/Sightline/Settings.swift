@@ -140,18 +140,21 @@ struct SettingsView: View {
                 Spacer()
                 KeyCap(text: "Right ⌃")
             }
-            footnote("Tap to start or stop GPT-Live 1.2. Live starts with audio alone unless you explicitly choose a window. A covered window can still be shared.")
+            footnote("GPT-Live 1.2 listens and speaks. It sends questions to your selected backend for reasoning. Greetings and mic checks stay with GPT-Live.")
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
-                GridRow {
+                GridRow(alignment: .firstTextBaseline) {
                     Text("Backend model")
-                    Picker("Backend model", selection: $app.preferences.router) {
-                        ForEach(RouterModel.allCases, id: \.self) { router in Text(router.rawValue).tag(router) }
-                    }.labelsHidden()
+                    VStack(alignment: .leading, spacing: 5) {
+                        Picker("Backend model", selection: $app.preferences.router) {
+                            ForEach(RouterModel.allCases, id: \.self) { router in Text(router.displayName).tag(router) }
+                        }.labelsHidden().accessibilityIdentifier("live.backend")
+                        footnote(app.preferences.router.standardPrice + " · Standard")
+                    }
                 }
                 GridRow {
                     Text("Standby after")
                     Picker("Standby after", selection: $app.preferences.standby) {
-                        Text("Never").tag(0)
+                        Text("Never · start active").tag(0)
                         ForEach([10, 20, 30, 60], id: \.self) { Text("\($0) seconds").tag($0) }
                     }.labelsHidden()
                 }
@@ -164,8 +167,11 @@ struct SettingsView: View {
                     }.labelsHidden()
                 }
             }
-
-            footnote("Standby keeps the microphone and any window share connected. Muting stops sending speech. Tap Right Control to end Live.")
+            Toggle("Play a sound when the microphone is ready", isOn: $app.preferences.readySound)
+            footnote(app.preferences.standby == 0
+                ? "Live starts immediately and bills at the active rate until you stop it."
+                : "Standby listens for speech at a lower rate. If your first words go unheard, choose Never to start active.")
+            footnote("Sharing starts only when you choose a window. A covered window can stay visible during standby. Right Control ends Live.")
         }.panel()
         VStack(alignment: .leading, spacing: 12) {
             Text("Spending limits").font(.headline)

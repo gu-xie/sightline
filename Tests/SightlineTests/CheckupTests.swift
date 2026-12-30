@@ -29,8 +29,15 @@ import SightlineCore
         checks.testMic()
         try await wait { checks.level > 0 }
         XCTAssertTrue(mic.running)
+        XCTAssertFalse(mic.voiceMode)
+        XCTAssertEqual(mic.cuesPlayed, 0)
+        checks.testMic(live: true)
+        try await wait { checks.level > 0 }
+        XCTAssertTrue(mic.voiceMode && checks.testingLive)
+        XCTAssertEqual(mic.cuesPlayed, 1)
         let old = mic.onPCM
         checks.loadWindows()
+        XCTAssertFalse(checks.testingLive)
         XCTAssertFalse(mic.running)
         old?(Data(repeating: 0x77, count: 4800))
         XCTAssertEqual(checks.level, 0)

@@ -20,6 +20,7 @@ struct SightlineApp {
     private let popover = NSPopover()
     private var windows: [Destination: NSWindow] = [:]
     private var pill: NSPanel?
+    private var livePanel: NSPanel?
     private var notification: NSPanel?
     private var toastTimeout: Task<Void, Never>?
     private var proof: URL?
@@ -141,6 +142,14 @@ struct SightlineApp {
             let state = model.state
             let text: String
             let icon: String?
+            if state.live != .off && state.dictation == .idle && !model.shouldStopForPrivacy {
+                if livePanel == nil {
+                    livePanel = hud(LivePill(app: model), size: LivePill.size, clickable: true)
+                }
+            } else {
+                livePanel?.orderOut(nil)
+                livePanel = nil
+            }
             if let checks = model.checks {
                 switch checks.mode {
                 case .microphone: text = " Mic test"; icon = "mic"
@@ -193,7 +202,7 @@ struct SightlineApp {
 
     private func hud<Content: View>(_ content: Content, size: NSSize, clickable: Bool) -> NSPanel {
         let rect = (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)?.visibleFrame ?? .zero
-        let origin = NSPoint(x: rect.midX - size.width / 2, y: rect.minY + (clickable ? 42 : 106))
+        let origin = NSPoint(x: rect.midX - size.width / 2, y: rect.minY + (clickable ? 42 : 118))
         let hud = NSPanel(contentRect: NSRect(origin: origin, size: size),
                           styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
         hud.isFloatingPanel = true
@@ -215,7 +224,7 @@ struct SightlineApp {
         toastTimeout?.cancel()
         notification = hud(Toast(text: text, icon: icon), size: NSSize(width: 380, height: 78), clickable: false)
         toastTimeout = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2.6))
+            try? await Task.sleep(for: .seconds(icon == "exclamationmark.triangle.fill" ? 6 : 2.6))
             guard !Task.isCancelled else { return }
             self?.notification?.orderOut(nil)
             self?.notification = nil

@@ -13,6 +13,7 @@ final class LocalChecks {
     private(set) var mode = Mode.idle
     private(set) var gesture = "Press a shortcut to check it."
     private(set) var level = 0.0
+    private(set) var testingLive = false
     private(set) var windows = [CaptureWindow]()
     private(set) var snapshot: NSImage?
     private(set) var issue: String?
@@ -40,11 +41,12 @@ final class LocalChecks {
         }
     }
 
-    func testMic() {
+    func testMic(live: Bool = false) {
         guard !closed else { return }
         clear()
         let epoch = generation
         mode = .microphone
+        testingLive = live
         audio.onPCM = { [weak self] data in
             guard let self, self.generation == epoch else { return }
             self.level = max(Self.peak(data), self.level * 0.65)
@@ -54,7 +56,8 @@ final class LocalChecks {
             self.clear("The microphone became unavailable.")
         }
         do {
-            try audio.start(voiceProcessing: false)
+            try audio.start(voiceProcessing: live)
+            if live { audio.play(Coordinator.readyCue) }
             expire(after: 10)
         } catch { clear("Check Microphone access and your selected input.") }
     }
@@ -136,6 +139,7 @@ final class LocalChecks {
         snapshot = nil
         mode = .idle
         level = 0
+        testingLive = false
     }
 
     private func expire(after seconds: Int) {
@@ -211,16 +215,21 @@ struct ChecksPanel: View {
             }.panel(padding: 12)
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Label("Microphone", systemImage: "mic").font(.headline)
+                    Label(checks.testingLive ? "Live audio" : "Microphone", systemImage: "mic").font(.headline)
                     Spacer()
                     if checks.mode == .microphone {
                         Button("Stop") { checks.clear() }
                     } else {
-                        Button("Test for 10 seconds", action: checks.testMic).disabled(!app.permissions.microphone)
+                        Button("Test mic") { checks.testMic() }.disabled(!app.permissions.microphone)
+                        Button("Test Live audio") { checks.testMic(live: true) }.disabled(!app.permissions.microphone)
                     }
                 }
                 ProgressView(value: checks.level).progressViewStyle(.linear)
                     .accessibilityLabel("Input level")
+                Text(checks.testingLive
+                    ? "Listen for a tone, then speak. If either fails, check Sound → Input and Output."
+                    : "Each test lasts 10 seconds. Live audio also plays the ready sound.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.panel(padding: 12)
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
@@ -253,8 +262,8 @@ struct ChecksPanel: View {
                     Text("See one frame from a window you choose. Allow Screen Recording first.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                if let error = checks.issue { Text(error).font(.caption).foregroundStyle(.orange) }
             }.frame(maxHeight: .infinity, alignment: .top).panel(padding: 12)
+            if let error = checks.issue { Text(error).font(.caption).foregroundStyle(.orange) }
             HStack {
                 Spacer()
                 Button("Done", action: app.finishChecks).keyboardShortcut(.defaultAction)

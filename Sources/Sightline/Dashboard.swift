@@ -53,19 +53,20 @@ private struct LiveStrip: View {
         if app.state.live == .connecting { return "Connecting securely" }
         if app.state.live == .closing { return "Capture stopped" }
         if app.state.sharing { return "Sharing \(app.window?.appName ?? "one window")" }
-        if app.state.live.connected { return app.state.muted ? "Microphone muted" : "Audio only" }
+        if app.state.live.connected { return app.liveTitle }
         if app.window != nil { return "\(app.window?.appName ?? "Window") selected for Live" }
         return app.keyReady && app.permissions.microphone ? "Ready when you are" : "Set up your microphone"
     }
 
     private var subline: String {
         if app.state.dictation != .idle && app.state.live.connected { return "Live audio and video paused. The session remains billable." }
-        if app.state.live == .connecting { return "Tap Right Control again to cancel." }
+        if app.state.live == .connecting { return app.liveHint }
         if app.state.live == .closing { return "Waiting briefly for final usage." }
-        if app.state.sharing { return (app.window?.title ?? "") + "  ·  Visible even when covered" }
+        if app.state.live.connected, !app.captions.isEmpty,
+           [.speaking, .replying, .missingPlayback].contains(app.livePhase) { return app.captions }
+        if app.state.sharing { return app.liveTitle + "  ·  Visible even when covered" }
         if app.state.live.connected && app.hasShared { return "Sharing paused. Earlier images remain in context." }
-        if app.state.live == .standby { return "Speak to wake Live. Standby is billable." }
-        if app.state.live.connected { return app.captions.isEmpty ? "Speak to Sightline. Share a window when you choose." : app.captions }
+        if app.state.live.connected { return app.liveHint }
         return "Right ⌘ to dictate    ·    Right ⌃ for Live"
     }
 
@@ -77,10 +78,12 @@ private struct LiveStrip: View {
                              color: app.state.isBusy ? .tide : .white.opacity(0.65))
                     if app.state.live.connected {
                         Text(elapsed(app.meter?.record.seconds ?? 0)).monospacedDigit()
+                        Text(app.liveRouter.label).foregroundStyle(Color.tide)
                         if let context = app.context {
                             Text("\(Int(context * 100))% context").foregroundStyle(.white.opacity(0.72))
                         }
-                        if app.state.muted && app.state.sharing { Image(systemName: "mic.slash.fill") }
+                        if app.state.muted { Image(systemName: "mic.slash.fill") }
+                        else { LiveLevel(app: app).foregroundStyle(Color.tide).frame(height: 15) }
                     }
                 }.font(.callout)
                 Text(description).font(.system(size: 25, weight: .semibold, design: .rounded))
@@ -286,7 +289,7 @@ private struct HistoryView: View {
             Table(app.currentRecords) {
                 TableColumn("Started") { row in Text(row.date.formatted(date: .abbreviated, time: .shortened)) }
                     .width(min: 160, ideal: 190)
-                TableColumn("Session") { row in Text(row.kind == .live ? "Live" : "Dictation") }
+                TableColumn("Session") { row in Text(row.kind == .live ? "Live · \(row.router.label)" : "Dictation") }
                 TableColumn("Duration") { row in Text(elapsed(row.seconds)).monospacedDigit() }
                 TableColumn("Media") { row in Text(UsageRecord.money(row.service, detailed: true)) }
                 TableColumn("Backend") { row in Text(UsageRecord.money(row.backend, detailed: true)) }

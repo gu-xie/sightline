@@ -178,12 +178,17 @@ struct MenuPanel: View {
                 WindowControl(app: app)
                 if app.state.live.connected {
                     HStack {
-                        Label(app.state.muted ? "Mic muted" : (app.state.dictation == .idle ? "Live microphone" : "Paused for dictation"),
+                        Label(app.liveTitle,
                               systemImage: app.state.allowsLiveInput ? "mic" : "mic.slash")
                         Spacer()
                         Button(app.state.muted ? "Unmute" : "Mute", action: app.toggleMute).controlSize(.small)
                             .disabled(app.state.dictation != .idle)
                     }
+                    HStack {
+                        Text(app.liveRouter.displayName)
+                        Spacer()
+                        LiveLevel(app: app)
+                    }.font(.caption).foregroundStyle(.secondary)
                 }
                 if app.hasShared && !app.state.sharing {
                     Text("Sharing paused. Earlier images remain in this conversation.")
@@ -219,6 +224,65 @@ struct MenuPanel: View {
                 SymbolButton("Quit Sightline", "power", quit)
             }.padding(.horizontal, 7)
         }.padding(14).frame(width: 328).tint(.sea)
+    }
+}
+
+struct LiveLevel: View {
+    var app: Coordinator
+    var body: some View {
+        let peak = app.state.allowsLiveInput ? app.liveLevel : 0
+        HStack(spacing: 3) {
+            ForEach(0..<7) { index in
+                Capsule()
+                    .frame(width: 3, height: 4 + (22 - abs(CGFloat(index) - 3) * 4) * sqrt(peak))
+            }
+        }.frame(width: 39, height: 26)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Microphone input")
+            .accessibilityValue("\(Int(peak * 100)) percent")
+    }
+}
+
+/// Persistent and non-activating. No transcript, project or window text is
+/// drawn over the foreground application.
+struct LivePill: View {
+    static let size = CGSize(width: 406, height: 68)
+    var app: Coordinator
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Group {
+                if !app.state.live.connected || (app.livePhase == .startingMic && !app.state.muted) {
+                    ProgressView().controlSize(.small)
+                } else if app.state.muted {
+                    Image(systemName: "mic.slash.fill")
+                } else {
+                    LiveLevel(app: app)
+                }
+            }.frame(width: 40).foregroundStyle(Color.tide)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(app.liveTitle).font(.system(size: 13, weight: .semibold))
+                    if app.state.sharing { Image(systemName: "macwindow").accessibilityLabel("Sharing a window") }
+                }
+                Text(app.liveHint).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.79))
+            }
+            .lineLimit(1).minimumScaleFactor(0.85)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if app.state.live.connected {
+                SymbolButton(app.state.muted ? "Unmute" : "Mute", app.state.muted ? "mic.slash" : "mic", app.toggleMute)
+            }
+            if app.state.live != .closing {
+                Button(action: app.toggleLive) {
+                    Image(systemName: app.state.live == .connecting ? "xmark.circle.fill" : "stop.circle.fill")
+                        .font(.system(size: 25)).foregroundStyle(Color.tide)
+                }.buttonStyle(.plain).accessibilityLabel(app.liveLabel).help(app.liveLabel)
+            }
+        }
+        .padding(.horizontal, 18).frame(width: Self.size.width - 4, height: 60)
+        .foregroundStyle(.white).background(Color.deep.opacity(0.97), in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.16)))
+        .environment(\.colorScheme, .dark)
     }
 }
 

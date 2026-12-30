@@ -19,11 +19,14 @@ extension Runtime {
     var onFailure: ((String) -> Void)?
     private(set) var running = false
     private(set) var inputMuted = false
+    private(set) var voiceMode = false
+    private(set) var cuesPlayed = 0
     var tail = Data()
     private var producer: Task<Void, Never>?
     func start(voiceProcessing: Bool) throws {
         stop()
         running = true
+        voiceMode = voiceProcessing
         producer = Task { [weak self] in
             while !Task.isCancelled {
                 if self?.inputMuted == false { self?.onPCM?(Data(repeating: 9, count: 2_400)) }
@@ -36,7 +39,9 @@ extension Runtime {
         defer { tail = Data() }
         return tail
     }
-    func play(_ pcm: Data) {}
+    func play(_ pcm: Data) {
+        if running && voiceMode && pcm == Coordinator.readyCue { cuesPlayed += 1 }
+    }
     func flushPlayback() {}
     func stop() { producer?.cancel(); producer = nil; running = false; inputMuted = false; tail = Data() }
 }
@@ -82,6 +87,7 @@ struct SampleProvider: Inference {
         guard autoWake else { return }
         emit(["type":"session.resumed"])
         emit(["type":"session.output_transcript.delta","delta":"I’m ready. What would you like to explore?"])
+        onAudio?(Data(repeating: 9, count: 960))
     }
     func emit(_ event: JSONObject) {
         if let data = try? JSONSerialization.data(withJSONObject: event) { onEvent?(data) }

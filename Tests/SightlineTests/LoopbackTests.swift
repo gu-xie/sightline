@@ -169,6 +169,7 @@ private final class LoopbackOpenAIURLProtocol: URLProtocol, @unchecked Sendable 
 
 @MainActor
 private final class SimulatedAudioDevice: AudioDevice {
+    var silent = false
     var onPCM: ((Data) -> Void)?
     var onFailure: ((String) -> Void)?
 
@@ -202,7 +203,7 @@ private final class SimulatedAudioDevice: AudioDevice {
         producer = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self, self.running else { return }
-                self.onPCM?(self.toneChunk)
+                self.onPCM?(self.silent ? Data(count: self.toneChunk.count) : self.toneChunk)
                 try? await Task.sleep(for: .milliseconds(12))
             }
         }
@@ -287,7 +288,7 @@ private final class LiveServerHandle {
     private let stdinPipe: Pipe
     private let session: URLSession
 
-    init(python: URL, script: URL, apiKey: String, transcript: String) throws {
+    init(python: URL, script: URL, apiKey: String, transcript: String, waitForInput: Bool = false) throws {
         let stdinP = Pipe()
         let stdoutP = Pipe()
         let stderrP = Pipe()
@@ -298,7 +299,7 @@ private final class LiveServerHandle {
             "-s", "-E", "-B", "-u", script.path,
             "--api-key", apiKey,
             "--transcript", transcript,
-        ]
+        ] + (waitForInput ? ["--wait-for-input"] : [])
         proc.environment = [
             "PATH": "/usr/bin:/bin",
             "LANG": "C.UTF-8",
@@ -589,6 +590,68 @@ final class LoopbackTests: XCTestCase {
     }
 
     // MARK: - Complete End-to-End Loopback Test
+
+    func testFirstTurnNeedsRealUplinkBeforeAstraReply() async throws {
+        let paths = try resolveBridgePaths()
+        let wrapper = try makeLoopbackBridgeWrapper(
+            targetBridge: paths.script, metaOutput: tempDir.appendingPathComponent("first-turn.json"))
+        let srv = try LiveServerHandle(python: resolveServerPython(fallback: paths.python),
+                                       script: liveServerScript, apiKey: Self.testAPIKey,
+                                       transcript: Self.expectedTranscript, waitForInput: true)
+        self.server = srv
+        let mic = SimulatedAudioDevice()
+        mic.silent = true
+        let runtime = Runtime(offline: true, microphone: mic, screen: SimulatedScreenDevice(),
+                              api: makeLoopbackOpenAIClient(port: srv.port), threads: SampleThreads(),
+                              windows: { [] }, makeBridge: { LiveBridge(python: paths.python, script: wrapper) },
+                              readKey: { Self.testAPIKey })
+        let app = Coordinator(runtime: runtime, ledger: try Ledger())
+        defer { app.shutDown() }
+        app.preferences.router = .astra
+        app.preferences.readySound = false // Any audible samples must arrive through WebRTC.
+        XCTAssertFalse(app.hub.connected)
+        var keys = GestureMachine()
+        XCTAssertNil(keys.feed(.down(.control), at: 1))
+        app.handle(try XCTUnwrap(keys.feed(.up(.control), at: 1.1)))
+        XCTAssertEqual(app.state.live, .connecting)
+        try await waitUntil(timeout: 10, "standby with silent audio flow") {
+            let snapshot = try await srv.fetchState()
+            let peer = snapshot["session"] as? JSONObject
+            return app.state.live == .standby && app.livePhase == .listening &&
+                ((peer?["audio_frames_total"] as? Int) ?? 0) > 8
+        }
+        let before = try await srv.fetchState()
+        let request = try XCTUnwrap((before["live_requests"] as? [JSONObject])?.first)
+        XCTAssertEqual(request["model"] as? String, "gpt-live-1.2")
+        XCTAssertEqual(request["router_model"] as? String, "gpt-6.3-astra")
+        XCTAssertEqual((request["wake_policy"] as? JSONObject)?["vad_threshold"] as? Double, 0.35)
+        XCTAssertTrue((request["tools"] as? [String])?.isEmpty == true)
+        XCTAssertEqual((before["session"] as? JSONObject)?["audio_frames_nonzero"] as? Int, 0)
+        XCTAssertEqual(mic.playedNonZeroChunks, 0)
+        XCTAssertEqual(app.liveLevel, 0)
+        XCTAssertTrue(app.captions.isEmpty)
+
+        // The server now waits for eight non-silent frames decoded from Opus.
+        // The test cannot inject a wake, transcript, or reply via HTTP.
+        mic.silent = false
+        try await waitUntil(timeout: 5, "speech, delegation and audible playback") {
+            app.state.live == .live && app.livePhase == .speaking && mic.playedNonZeroChunks > 2
+        }
+        XCTAssertGreaterThan(app.liveLevel, 0)
+        XCTAssertEqual(app.captions, "A small stream.")
+        XCTAssertTrue(app.activity.contains { $0.text == "Speech recognized by Live" })
+        XCTAssertTrue(app.activity.contains { $0.text == "Astra 6.3 received a request" })
+        XCTAssertFalse(app.activity.contains { $0.text.contains("creek") || $0.text.contains("small stream") })
+        XCTAssertEqual(app.meter?.record.backend, 16_000)
+        app.handle(.toggleLive)
+        XCTAssertEqual(app.liveLevel, 0)
+        XCTAssertTrue(app.captions.isEmpty)
+        XCTAssertFalse(mic.running)
+        try await waitUntil(timeout: 4, "graceful close") { app.state.live == .off }
+        XCTAssertEqual(app.records.first?.router, .astra)
+        XCTAssertNil(app.issue)
+        XCTAssertEqual(LoopbackOpenAIURLProtocol.snapshot().paths, ["/v1/live/sessions"])
+    }
 
     func testCompleteLoopbackLiveAudioVideoDictationToolAndUsage() async throws {
         let bridgePaths = try resolveBridgePaths()

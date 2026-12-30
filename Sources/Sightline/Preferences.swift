@@ -8,6 +8,7 @@ struct Preferences: Codable {
     var polish = false
     var vocabulary = ""
     var router: RouterModel = .luna
+    var readySound = true
     var fps = 1.0
     var standby = 30
     var sessionLimit = 5.0
@@ -32,6 +33,7 @@ struct Preferences: Codable {
         polish = read(.polish, polish)
         vocabulary = read(.vocabulary, vocabulary)
         router = read(.router, router)
+        readySound = read(.readySound, readySound)
         let rate = read(.fps, fps)
         if [0.2, 0.5, 1.0].contains(rate) { fps = rate }
         let timeout = read(.standby, standby)

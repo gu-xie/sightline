@@ -21,6 +21,8 @@ extension Coordinator {
     private func startLive(sharing selection: CaptureWindow? = nil) {
         guard preflight(reserve: LiveMeter.initialization), let epoch = state.startLive() else { return }
         let options = LiveConfiguration(router: preferences.router, standby: preferences.standby, tools: hub.tools)
+        liveMilestones = []
+        readyCuePending = preferences.readySound
         liveTools = Set(options.tools)
         standbyOnStart = options.standby > 0
         awaitingFirstWake = standbyOnStart
@@ -37,13 +39,19 @@ extension Coordinator {
         delegations = Delegations()
         pendingBatches = []
         quietUntil = runtime.now() + 1.2
-        log("Connecting to Live", "antenna.radiowaves.left.and.right")
+        log("Connecting to Live · \(options.router.label)", "antenna.radiowaves.left.and.right")
         let transport = runtime.makeBridge()
         bridge = transport
         transport.onEvent = { [weak self] data in self?.receive(data, epoch: epoch) }
         transport.onAudio = { [weak self] data in
             guard let self, self.state.liveEpoch == epoch, self.state.allowsPlayback else { return }
             self.runtime.microphone.play(data)
+            if LocalChecks.peak(data) >= 0.0125 {
+                let now = self.runtime.now()
+                self.liveSignal.replyAudio(at: now)
+                self.refreshLiveSignal(at: now)
+                self.liveMilestone("Reply audio received", "speaker.wave.2")
+            }
         }
         transport.onFailure = { [weak self] _ in
             guard let self, self.state.liveEpoch == epoch, self.state.live != .off else { return }
@@ -89,8 +97,12 @@ extension Coordinator {
                 }
                 if error is LedgerError { storageFailed() }
                 stopLive()
-                alert(error is ServiceError || error is KeyVault.Failure ? error.localizedDescription :
-                        "Couldn’t start Live. Check the packaged transport and network.")
+                if let service = error as? ServiceError, service == .denied {
+                    alert("OpenAI denied access. Check GPT-Live and \(options.router.displayName) access for your API project.")
+                } else {
+                    alert(error is ServiceError || error is KeyVault.Failure ? error.localizedDescription :
+                            "Couldn’t start Live. Check the packaged transport and network.")
+                }
             }
         }
     }
@@ -99,6 +111,8 @@ extension Coordinator {
         let connected = state.live.connected
         let epoch = state.liveEpoch
         guard state.stopLive() else { return }
+        readyCuePending = false
+        resetLiveInput()
         // Close all media gates synchronously before waiting for final remote usage.
         applyGates()
         if state.dictation == .idle { stopMic() }
@@ -143,7 +157,7 @@ extension Coordinator {
         context = nil
         hasShared = false
         delegations = Delegations()
-        toast("Live stopped", "stop.circle.fill")
+        if issue == nil { toast("Live stopped", "stop.circle.fill") }
     }
 
     func applyGates() {
@@ -154,6 +168,7 @@ extension Coordinator {
     func toggleMute() {
         guard state.live.connected, state.dictation == .idle else { return }
         state.toggleMute()
+        resetLiveInput()
         runtime.microphone.setInputMuted(state.muted)
         if state.muted { hub.resolve(false); close(.review) }
         applyGates()
@@ -164,6 +179,14 @@ extension Coordinator {
         guard state.live.connected else { return }
         let now = runtime.now()
         meter?.tick(at: now, active: state.live == .live, sharing: state.allowsVideo)
+        if state.allowsLiveInput {
+            refreshLiveSignal(at: now)
+            if liveSignal.inputGap(at: now) >= 10 {
+                stopLive()
+                alert("Live stopped. No microphone data for 10 seconds. Check Sound → Input and try Test locally.")
+                return
+            }
+        }
         if now - lastLedgerWrite >= 5, let record = meter?.record {
             lastLedgerWrite = now
             do { try ledger.save(record) } catch { storageFailed() }
@@ -322,7 +345,6 @@ extension Coordinator {
             }
             applyGates()
             log("Live connected", "waveform")
-            toast("Live audio on", "mic.fill")
             if window != nil { startScreen() }
             tickTask = Task { [weak self] in
                 while !Task.isCancelled {
@@ -333,10 +355,24 @@ extension Coordinator {
             }
         case "session.paused":
             setStandby(true, epoch: epoch)
+        case "session.delegation.created":
+            let delegation = event["delegation"] as? JSONObject
+            if state.allowsPlayback, let id = (delegation?["response_id"] ?? event["response_id"]) as? String {
+                liveSignal.beganResponse(id)
+                refreshLiveSignal(at: runtime.now())
+            }
         case "session.input_transcript.delta", "session.output_transcript.delta":
             quietUntil = runtime.now() + 1.5
-            guard state.dictation == .idle, let delta = event["delta"] as? String else { return }
-            if type.hasPrefix("session.output") { captions = String((captions + delta).suffix(420)) }
+            guard state.allowsPlayback, let delta = event["delta"] as? String, !delta.isEmpty else { return }
+            let now = runtime.now()
+            if type.hasPrefix("session.output") {
+                liveSignal.replyText(at: now)
+                captions = String((captions + delta).suffix(420))
+            } else if state.allowsLiveInput, !delta.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                liveSignal.heard(at: now)
+                liveMilestone("Speech recognized by Live", "waveform")
+            }
+            refreshLiveSignal(at: now)
         case "session.usage.updated":
             if let window = event["context_window"] as? JSONObject, let ratio = window["usage_ratio"] as? Double {
                 if let context, context > 0.75 && ratio < context - 0.4 {
@@ -350,8 +386,9 @@ extension Coordinator {
             hub.resolve(false)
             close(.review)
             if state.live == .connecting || code == "responses_validation_failed" {
+                let backend = liveRouter.displayName
                 stopLive()
-                alert("Live rejected the session configuration. Check model access and tools.")
+                alert("Live rejected the configuration. Check \(backend) access and tools in Settings → Live.")
             } else {
                 // A rejected command is not a disconnection. Remain visibly live
                 // until a session.closed event, transport failure or explicit stop.
@@ -363,18 +400,31 @@ extension Coordinator {
 
     private func handleResponse(_ event: JSONObject, delegation: String, epoch: UInt64) {
         let kind = event["type"] as? String ?? ""
-        if ["response.completed", "response.done", "response.incomplete", "response.failed", "response.cancelled"].contains(kind),
-           let response = event["response"] as? JSONObject {
-            let expectsUsage = kind != "response.failed" && kind != "response.cancelled"
-            meter?.response(id: response["id"] as? String ?? event["response_id"] as? String ?? "",
-                            usage: response["usage"] as? JSONObject, expectsUsage: expectsUsage)
+        let response = event["response"] as? JSONObject
+        let id = response?["id"] as? String ?? event["response_id"] as? String ?? ""
+        if kind == "response.created", state.allowsPlayback {
+            liveSignal.beganResponse(id)
+            refreshLiveSignal(at: runtime.now())
+            liveMilestone("\(liveRouter.label) received a request", "sparkles")
+        }
+        let status = response?["status"] as? String
+        let failed = kind == "response.failed" || kind == "response.incomplete" ||
+            (kind == "response.done" && (status == "failed" || status == "incomplete"))
+        if ["response.completed", "response.done", "response.incomplete", "response.failed", "response.cancelled"].contains(kind) {
+            liveSignal.endedResponse(id)
+            refreshLiveSignal(at: runtime.now())
+            let expectsUsage = kind != "response.failed" && kind != "response.cancelled" &&
+                status != "failed" && status != "cancelled"
+            meter?.response(id: id, usage: response?["usage"] as? JSONObject, expectsUsage: expectsUsage)
             if stopIfOverBudget() { return }
         }
         guard state.live.connected else { return }
-        if kind == "response.failed" || kind == "response.incomplete" {
+        if failed {
             hub.resolve(false)
             close(.review)
-            alert("The backend couldn’t finish the request. Check T3 before trying again.")
+            let help = liveTools.isEmpty ? "Check access and usage in your OpenAI project." :
+                "Check T3 before repeating an action."
+            alert("\(liveRouter.displayName) couldn’t finish. " + help)
         }
         guard let batch = delegations.receive(delegation: delegation, event: event) else { return }
         pendingBatches.append(batch)

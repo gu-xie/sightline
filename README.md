@@ -2,14 +2,14 @@
 
 A macOS menu bar companion for dictation, a voice conversation about one window, and supervised tasks in T3 Code. One app owns the microphone and both shortcuts.
 
-**[Download Sightline 0.1.0 for Apple silicon](https://github.com/gu-xie/sightline/releases/download/v0.1.0/Sightline-0.1.0-macos-arm64.dmg)** · [Release notes and checksum](https://github.com/gu-xie/sightline/releases/tag/v0.1.0)
+**[Download Sightline 0.1.1 for Apple silicon](https://github.com/gu-xie/sightline/releases/download/v0.1.1/Sightline-0.1.1-macos-arm64.dmg)** · [Release notes and checksum](https://github.com/gu-xie/sightline/releases/tag/v0.1.1)
 
 Requires macOS 14.2 or later and an Apple silicon Mac. Open the DMG, drag **Sightline** to **Applications**, eject the disk image, then open Sightline from Applications. Look for the waveform icon in your menu bar. Python and the media libraries are bundled. T3 Code is optional.
 
 | Shortcut | What happens |
 | --- | --- |
 | **Right ⌘** | Tap to dictate, then tap again to finish. Or hold until the listening indicator appears and release to finish. |
-| **Right ⌃** | Tap to start Live with audio only. Tap again to end the session, including during connection. |
+| **Right ⌃** | Tap to start Live. Wait for **Listening** and the ready sound, then speak. Tap again to stop or cancel. |
 | **Esc** | Cancel a recording, a pending review or a connection attempt when shortcut monitoring is active. |
 
 ![Sightline dashboard in the offline demo, sharing a sample window and showing estimated costs and T3 threads](images/sightline.png)
@@ -33,7 +33,7 @@ The app lives in the menu bar and has no Dock icon. Keep it in Applications befo
 1. Open **Settings → Setup**. Save your own OpenAI API key in this Mac’s login Keychain. You can replace or remove it there. Provider access and billing are required for real sessions.
 2. Allow **Microphone** for dictation and Live. **Input Monitoring** enables the two global shortcuts. The menu also has start and stop buttons. If Superwhisper still owns Right Command, disable that shortcut there to avoid double recording.
 3. **Accessibility** enables direct text insertion in compatible fields. **Screen Recording** enables single-window sharing. Grant each only if you need that feature. Reopen the app if macOS requests it.
-4. Use **Test locally…** to check key recognition, watch a ten-second input meter or preview a single frame. This panel needs no provider key. While it is open, shortcuts are routed to the test. Losing focus clears the test capture.
+4. Use **Test locally…** to check shortcuts, watch a ten-second input meter or preview a single frame. **Test Live audio** uses Live’s voice processing and plays a short tone through the same output. This panel needs no provider key. While it is open, shortcuts are routed to the test. Losing focus clears the test capture.
 5. Review **Settings → Live** for spending limits, standby and capture interval. T3 setup is optional.
 
 ### Dictate into another app
@@ -49,6 +49,23 @@ Dictation during Live suspends the Live microphone feed, playback and window sha
 ### Talk about a window
 
 Right Control starts [GPT-Live 1.2 over WebRTC](https://developers.openai.com/api/docs/guides/voice-webrtc?api=live). Choose **Share window** or use **Start & Share** to send a single window at up to 1280 × 720 and one changed frame per second. You can slow this to every two or five seconds. System audio is excluded. **A covered window can still be visible to Live.**
+
+#### Choose who answers
+
+With capture stopped, open **Settings → Live → Backend model** and choose GPT-6.3 Astra, GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Terra or GPT-6 Luna. Luna is the default. Your OpenAI API project needs access to both GPT-Live and the selected model. The choice applies to the next session. Dictation and T3 worker settings are independent.
+
+GPT-Live handles speech and quick exchanges such as “Can you hear me?” Sightline asks it to [delegate substantive questions](https://developers.openai.com/api/docs/guides/live-delegation) to the selected model and speak the result. The floating panel and **Dashboard → Activity** show when the backend actually receives work. You can turn off the local ready sound in **Settings → Live**.
+
+#### If Live stays quiet
+
+The microphone starts after the connection opens. Wait for **Listening** before speaking. The meter shows local input. **Speech recognized** means Live returned words. Your words stay out of the activity log.
+
+| What you see | What to check |
+| --- | --- |
+| No meter movement | Stop Live. Use **Settings → Setup → Test locally… → Test Live audio**. Check the selected input and output under macOS **Sound**. If no audio buffers arrive for ten seconds, Live stops automatically. |
+| The meter moves but speech goes unrecognized | In **Settings → Live**, set **Standby after** to **Never**. Start a fresh session and say “Can you hear me?” This bypasses speech wake-up and bills at the active rate. |
+| Speech recognized, then no reply | Check the last activity and any model error in Dashboard. Verify your API project has model access and available quota. Check T3 before repeating a task. |
+| A reply appears but you hear nothing | Read the caption in Dashboard. Check output volume and device, then run **Test Live audio** to check the local playback path. |
 
 | Control | Effect |
 | --- | --- |

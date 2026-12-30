@@ -34,6 +34,7 @@ import SightlineCore
         }
         for section in SettingsSection.allCases {
             model.settingsSection = section
+            if section == .live { model.preferences.router = .astra }
             surface.display(AnyView(SettingsView(app: model).id(section)),
                             size: NSSize(width: 590, height: 590))
             try await Task.sleep(for: .milliseconds(65))
@@ -43,7 +44,7 @@ import SightlineCore
         guard let checks = model.checks else { throw Problem.invalidState("local test") }
         model.handle(.toggleLive)
         model.handle(.toggleDictation)
-        checks.testMic()
+        checks.testMic(live: true)
         try await wait { checks.level > 0 }
         surface.display(AnyView(ChecksPanel(app: model, checks: checks)), size: .init(width: 500, height: 520))
         try await Task.sleep(for: .milliseconds(70))
@@ -61,20 +62,35 @@ import SightlineCore
         try await wait { model.state.live != .off }
         try await frame("02-connecting", cycles: 3)
         try await wait { model.state.live == .live }
+        guard let voice = model.bridge as? SampleBridge, model.liveRouter == .astra else {
+            throw Problem.invalidState("Astra routing")
+        }
         try await frame("03-live")
+        voice.emit(["type": "session.input_transcript.delta", "delta": "What is a creek?"])
+        voice.emit(["type": "response.event", "delegation_id": "demo",
+                    "event": ["type": "response.created", "response": ["id": "answer"]] as JSONObject])
+        try await wait { model.livePhase == .thinking }
+        try await frame("03-thinking")
+        voice.emit(["type": "response.event", "delegation_id": "demo",
+                    "event": ["type": "response.completed", "response": [
+                        "id": "answer", "status": "completed", "usage": ["input_tokens": 120, "output_tokens": 18]
+                    ] as JSONObject] as JSONObject])
+        voice.emit(["type": "session.output_transcript.delta", "delta": " A creek is a small stream."])
+        voice.onAudio?(Data(repeating: 9, count: 960))
+        try await frame("03-speaking")
         try surface.click("Share window", x: 788, y: 165)
         try await wait { !model.windowChoices.isEmpty }
         try await frame("04-picker")
         try surface.click("Share", x: 632, y: 311)
         try await wait { model.state.sharing }
         try await frame("05-sharing")
-        try surface.click("Mute", x: 710, y: 163)
+        try surface.click("Mute from Live panel", x: 580, y: 626)
         try await wait { model.state.muted && model.state.sharing }
         try await frame("05-muted", cycles: 6)
         try surface.click("Unmute", x: 703, y: 163)
         try await wait { !model.state.muted && model.state.sharing }
         surface.display(AnyView(MenuPanel(app: model, quit: {}).background(Color(nsColor: .windowBackgroundColor))),
-                        size: NSSize(width: 328, height: 326))
+                        size: NSSize(width: 328, height: 368))
         try await Task.sleep(for: .milliseconds(70))
         try surface.write(directory.appendingPathComponent("menu.png"))
         try await frame("05-unmuted", cycles: 3)
@@ -102,7 +118,7 @@ import SightlineCore
         try await wait { model.hub.unread.count == 1 }
         try await frame("11-standby")
         bridge.emit(["type":"session.resumed"])
-        try surface.click("Stop Live", x: 795, y: 123)
+        try surface.click("Stop Live from panel", x: 618, y: 626)
         try await wait { model.state.live == .off }
         guard !bridge.open && !model.micActive && model.records.count == 2 else {
             throw Problem.invalidState("stop")
@@ -140,6 +156,8 @@ import SightlineCore
             }
             if model.state.dictation != .idle {
                 VStack { Spacer(); RecordingPill(app: model).padding(.bottom, 44) }
+            } else if model.state.live != .off && panel == nil {
+                VStack { Spacer(); LivePill(app: model).padding(.bottom, 44) }
             }
         })
     }

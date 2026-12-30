@@ -5,9 +5,10 @@
 Download the Apple silicon DMG from [GitHub Releases](https://github.com/gu-xie/sightline/releases). The release notes list the version, signing status and SHA-256 digest. Check the download before opening it by placing the matching `.dmg.sha256` file beside it and running the following commands in that folder. Substitute the downloaded version when needed.
 
 ```sh
-shasum -a 256 -c Sightline-0.1.0-macos-arm64.dmg.sha256
-hdiutil verify Sightline-0.1.0-macos-arm64.dmg
-codesign --verify --strict --verbose=2 Sightline-0.1.0-macos-arm64.dmg
+shasum -a 256 -c Sightline-0.1.1-macos-arm64.dmg.sha256
+hdiutil verify Sightline-0.1.1-macos-arm64.dmg
+codesign --verify --strict --verbose=2 Sightline-0.1.1-macos-arm64.dmg
+xcrun stapler validate Sightline-0.1.1-macos-arm64.dmg
 ```
 
 Drag Sightline to Applications, eject the image and open the installed copy. Quit an older version before replacing it. The app uses the menu bar and requests permissions through Setup. The release contains no API keys or T3 credentials.

@@ -37,31 +37,61 @@ enum JSONNumber {
 
 public enum RouterModel: String, CaseIterable, Codable {
     case luna = "gpt-6-luna"
+    case terra = "gpt-6.1-terra"
     case sol = "gpt-6.2-sol"
+    case astra62 = "gpt-6.2-astra"
+    case astra = "gpt-6.3-astra"
 
-    public var label: String { self == .luna ? "Luna" : "Sol" }
+    public var label: String {
+        switch self {
+        case .luna: return "Luna"
+        case .terra: return "Terra"
+        case .sol: return "Sol"
+        case .astra62: return "Astra 6.2"
+        case .astra: return "Astra 6.3"
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .luna: return "GPT-6 Luna"
+        case .terra: return "GPT-6.1 Terra"
+        case .sol: return "GPT-6.2 Sol"
+        case .astra62: return "GPT-6.2 Astra"
+        case .astra: return "GPT-6.3 Astra"
+        }
+    }
 
     /// Standard processing prices per million tokens in thousandths of USD.
-    /// Automatic prompt caching uses the 30m write price; explicit 12h writes use the 12h rate.
+    /// https://developers.openai.com/api/docs/pricing
+    private var standard: (fresh: Int64, cached: Int64, write: Int64, write12h: Int64, output: Int64) {
+        switch self {
+        case .luna: return (100, 10, 125, 250, 500)
+        case .terra: return (1_000, 50, 1_250, 2_500, 5_000)
+        case .sol: return (2_000, 100, 2_500, 5_000, 10_000)
+        case .astra62, .astra: return (8_000, 400, 10_000, 20_000, 40_000)
+        }
+    }
+
+    public var standardPrice: String {
+        String(format: "$%.2f input · $%.2f output per 1M tokens", locale: Locale(identifier: "en_US_POSIX"),
+               Double(standard.fresh) / 1_000, Double(standard.output) / 1_000)
+    }
+
     public func price(_ usage: TokenUsage) -> Int64 {
         price(usage, roundingUp: false)
     }
 
     func price(_ usage: TokenUsage, roundingUp: Bool) -> Int64 {
         let long = usage.input > 272_000
-        let rates: (fresh: Int64, cached: Int64, write: Int64, write12h: Int64, output: Int64)
-        switch (self, long) {
-        case (.luna, false): rates = (100, 10, 125, 250, 500)
-        case (.luna, true): rates = (200, 20, 250, 500, 750)
-        case (.sol, false): rates = (2_000, 100, 2_500, 5_000, 10_000)
-        case (.sol, true): rates = (4_000, 200, 5_000, 10_000, 15_000)
-        }
+        let rates = standard
         let fresh = max(0, usage.input - usage.cached - usage.write - usage.write12h)
-        let total = fresh * rates.fresh
+        let input = fresh * rates.fresh
             + usage.cached * rates.cached
             + usage.write * rates.write
             + usage.write12h * rates.write12h
-            + usage.output * rates.output
+        let output = usage.output * rates.output
+        let total = long ? input * 2 + output * 3 / 2 : input + output
         return (total + (roundingUp ? 999 : 500)) / 1_000
     }
 }
@@ -108,7 +138,7 @@ public struct TokenUsage: Equatable {
 }
 
 public struct UsageRecord: Codable, Identifiable, Equatable {
-    public static let priceVersion = "2026-12-29"
+    public static let priceVersion = "2026-12-30"
     public enum Kind: String, Codable { case live, dictation }
     public let id: UUID
     public let date: Date

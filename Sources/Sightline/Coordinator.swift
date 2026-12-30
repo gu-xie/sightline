@@ -43,6 +43,11 @@ final class Coordinator {
     var windowChoices: [CaptureWindow] = []
     var loadingWindows = false
     var speakerLevel = 0.0
+    var livePhase = LiveSignal.Phase.startingMic
+    var liveLevel = 0.0
+    @ObservationIgnored var liveSignal = LiveSignal()
+    @ObservationIgnored var readyCuePending = false
+    @ObservationIgnored var liveMilestones = Set<String>()
     var recordingSeconds = 0.0
     var dictationCharge: UsageRecord?
     var hasShared = false
@@ -172,7 +177,7 @@ final class Coordinator {
         guard ledgerHealthy else { storageFailed(); return false }
         guard !isSavingKey else { alert("Wait for Keychain to finish."); return false }
         guard hasKey && permissions.microphone else {
-            issue = hasKey ? "Allow microphone access to start." : "Add your OpenAI key to start."
+            alert(hasKey ? "Allow microphone access to start." : "Add your OpenAI key to start.")
             openSettings()
             return false
         }
@@ -275,11 +280,15 @@ final class Coordinator {
 
     func startMic(voice: Bool) throws {
         stopMic()
+        if voice { resetLiveInput() }
         let generation = inputGeneration
         runtime.microphone.onPCM = { [weak self] pcm in
             guard let self, self.inputGeneration == generation, self.micActive else { return }
             if self.state.dictation == .listening { self.appendPCM(pcm) }
-            else if self.state.allowsLiveInput { self.bridge?.send(audio: pcm) }
+            else if self.state.allowsLiveInput, pcm.count >= 2 {
+                self.bridge?.send(audio: pcm)
+                self.noteLiveInput(pcm)
+            }
         }
         runtime.microphone.onFailure = { [weak self] _ in
             guard let self, self.inputGeneration == generation else { return }

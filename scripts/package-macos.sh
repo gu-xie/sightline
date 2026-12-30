@@ -76,9 +76,11 @@ assert pathlib.Path(aiortc.__file__).is_relative_to(sys.prefix)
 SIGHTLINE_TEST_BUNDLE="$installed" swift test -Xswiftc -warnings-as-errors --filter LoopbackTests \
     2>&1 | tee "$stage/loopback.log"
 grep -q 'testCompleteLoopbackLiveAudioVideoDictationToolAndUsage.*passed' "$stage/loopback.log"
+grep -q 'testFirstTurnNeedsRealUplinkBeforeAstraReply.*passed' "$stage/loopback.log"
 grep -q 'testUnauthorizedOpenAIKeyZerosLiveChargeAndReapsBridge.*passed' "$stage/loopback.log"
 open -g -n -W "$installed" --args --proof "$stage/proof"
 test -s "$stage/proof/13-history.png"
+test -s "$stage/proof/03-thinking.png"
 test -s "$stage/proof/compact-dark.png"
 codesign --verify --strict --deep "$installed"
 if [[ -n "${NOTARY_PROFILE:-}" ]]; then

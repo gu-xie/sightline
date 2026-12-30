@@ -110,12 +110,13 @@ class _RemoteToneTrack(AudioStreamTrack):
     def __init__(self) -> None:
         super().__init__()
         self._pts = 0
+        self.audible = True
         self._pcm = _make_sine_pcm24k(AUDIO_FRAME_SAMPLES, freq_hz=660.0, amp=9000)
 
     async def recv(self) -> av.AudioFrame:
         await asyncio.sleep(0.02)
         frame = av.AudioFrame(format="s16", layout="mono", samples=AUDIO_FRAME_SAMPLES)
-        frame.planes[0].update(self._pcm)
+        frame.planes[0].update(self._pcm if self.audible else bytes(len(self._pcm)))
         frame.pts = self._pts
         frame.sample_rate = AUDIO_RATE
         frame.time_base = Fraction(1, AUDIO_RATE)
@@ -130,6 +131,7 @@ class _AnsweringSession:
         self,
         session_id: str,
         *,
+        wait_for_input: bool = False,
         final_seconds: int = 60,
         final_video_seconds: int = 30,
     ) -> None:
@@ -150,7 +152,9 @@ class _AnsweringSession:
         self._closed = False
         self._followup_seq = 0
 
-        self.pc.addTrack(_RemoteToneTrack())
+        self._speaker = _RemoteToneTrack()
+        self._speaker.audible = not wait_for_input
+        self.pc.addTrack(self._speaker)
 
         @self.pc.on("connectionstatechange")
         def _on_conn_state() -> None:
@@ -281,10 +285,55 @@ class _AnsweringSession:
                         if any(abs(s) > 450 for (s,) in struct.iter_unpack("<h", pcm)):
                             self.audio_frames_nonzero += 1
                             self.audio_nonzero_since_reset += 1
+                            if (
+                                self.audio_frames_nonzero == 8
+                                and not self._speaker.audible
+                            ):
+                                self._tasks.append(
+                                    asyncio.create_task(self._answer_input())
+                                )
         except asyncio.CancelledError:
             return
         except MediaStreamError:
             return
+
+    async def _answer_input(self) -> None:
+        """Only decoded microphone audio can trigger this simulated first turn."""
+        self.send_event({"type": "session.resumed"})
+        self.send_event(
+            {"type": "session.input_transcript.delta", "delta": "What is a creek?"}
+        )
+        envelope = {"type": "response.event", "delegation_id": "d1"}
+        self.send_event(
+            {
+                "type": "session.delegation.created",
+                "delegation": {"id": "d1", "target": "responses", "response_id": "r1"},
+            }
+        )
+        self.send_event(
+            {
+                **envelope,
+                "event": {"type": "response.created", "response": {"id": "r1"}},
+            }
+        )
+        await asyncio.sleep(0.45)
+        self.send_event(
+            {
+                **envelope,
+                "event": {
+                    "type": "response.completed",
+                    "response": {
+                        "id": "r1",
+                        "status": "completed",
+                        "usage": {"input_tokens": 1000, "output_tokens": 200},
+                    },
+                },
+            }
+        )
+        self.send_event(
+            {"type": "session.output_transcript.delta", "delta": "A small stream."}
+        )
+        self._speaker.audible = True
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -344,7 +393,10 @@ def _parse_multipart(
 class MockOpenAIServer:
     """Loopback-only HTTP/1.1 mock OpenAI server owning answering aiortc sessions."""
 
-    def __init__(self, *, api_key: str, transcript_text: str) -> None:
+    def __init__(
+        self, *, api_key: str, transcript_text: str, wait_for_input: bool = False
+    ) -> None:
+        self.wait_for_input = wait_for_input
         self.api_key = api_key
         self.transcript_text = transcript_text
         self.shutdown_event = asyncio.Event()
@@ -411,7 +463,9 @@ class MockOpenAIServer:
             return 400, {"error": {"message": str(exc)}}
 
         self._session_counter += 1
-        sess = _AnsweringSession(f"sess_loopback_{self._session_counter}")
+        sess = _AnsweringSession(
+            f"sess_loopback_{self._session_counter}", wait_for_input=self.wait_for_input
+        )
         self.sessions.append(sess)
 
         try:
@@ -689,7 +743,11 @@ async def _run(args: argparse.Namespace) -> int:
     logging.disable(logging.CRITICAL)
     av.logging.set_level(av.logging.PANIC)
 
-    mock = MockOpenAIServer(api_key=args.api_key, transcript_text=args.transcript)
+    mock = MockOpenAIServer(
+        api_key=args.api_key,
+        transcript_text=args.transcript,
+        wait_for_input=args.wait_for_input,
+    )
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         try:
@@ -736,6 +794,7 @@ def main() -> int:
         description="Sightline loopback mock OpenAI Live server"
     )
     parser.add_argument("--api-key", default="sk-loopback-test-key")
+    parser.add_argument("--wait-for-input", action="store_true")
     parser.add_argument("--transcript", default="Check the trail map elevation units.")
     args = parser.parse_args()
     try:
