@@ -12,6 +12,7 @@ else
     swift build -c release -Xswiftc -warnings-as-errors
 fi
 shellcheck scripts/*.sh
+./scripts/test-packaging.sh
 uvx --from ruff==0.17.8 ruff check --isolated --target-version py312 Transport/*.py Transport/tests/*.py scripts/*.py Design/*.py
 uvx --from ruff==0.17.8 ruff format --isolated --target-version py312 --check Transport/*.py Transport/tests/*.py scripts/*.py Design/*.py
 Transport/.venv/bin/python -s -E -B -m unittest discover -s Transport/tests -v

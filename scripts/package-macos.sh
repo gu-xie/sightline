@@ -4,10 +4,36 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+if (( $# > 1 )) || [[ $# == 1 && $1 != --check-notary ]]; then
+    echo "Usage: $0 [--check-notary]" >&2
+    exit 2
+fi
 if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
     echo "Run the release build on an Apple silicon Mac." >&2
     exit 1
 fi
+
+# Opt in per checkout. An explicit empty environment override builds locally.
+# Only the profile name belongs in Git config. Apple owns the credential.
+if [[ -z "${NOTARY_PROFILE+x}" && -e .git ]]; then
+    NOTARY_PROFILE="$(git config --local --no-includes --get sightline.notaryProfile)" || {
+        if [[ $? != 1 ]]; then
+            echo "Cannot read the repository's notarization settings." >&2
+            exit 1
+        fi
+    }
+fi
+if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+    python3 -I -B scripts/check-notary.py "$NOTARY_PROFILE"
+elif [[ "${1:-}" == --check-notary ]]; then
+    echo "Set sightline.notaryProfile in local Git config or supply NOTARY_PROFILE." >&2
+    exit 1
+fi
+if [[ "${1:-}" == --check-notary ]]; then
+    echo "Apple accepted the saved profile. Nothing was submitted."
+    exit 0
+fi
+
 identity="${DEVELOPER_ID_APPLICATION:-}"
 if [[ -z "$identity" ]]; then
     identity="$(security find-identity -p codesigning -v |
@@ -84,7 +110,12 @@ test -s "$stage/proof/03-thinking.png"
 test -s "$stage/proof/compact-dark.png"
 codesign --verify --strict --deep "$installed"
 if [[ -n "${NOTARY_PROFILE:-}" ]]; then
-    xcrun notarytool submit "$image" --keychain-profile "$NOTARY_PROFILE" --wait
+    # Never retry a submission automatically. Apple can accept an upload even
+    # when the connection drops before the client receives its response.
+    if ! xcrun notarytool submit "$image" --keychain-profile "$NOTARY_PROFILE" --wait </dev/null; then
+        echo "Notarization did not finish. Check notarytool history before resubmitting." >&2
+        exit 1
+    fi
     xcrun stapler staple "$image"
     xcrun stapler validate "$image"
     spctl --assess --type open --context context:primary-signature "$image"

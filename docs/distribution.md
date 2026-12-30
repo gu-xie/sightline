@@ -17,13 +17,26 @@ Drag Sightline to Applications, eject the image and open the installed copy. Qui
 
 Run on Apple silicon with Xcode, the Swift 6 toolchain, uv and a valid Developer ID Application identity. Run `./scripts/verify.sh` first. The packaging script selects the sole matching certificate or accepts a specific certificate fingerprint via `DEVELOPER_ID_APPLICATION`. Keep Apple credentials in Keychain.
 
+To reuse a saved [Apple notarytool profile](https://developer.apple.com/documentation/technotes/tn3147-migrating-to-the-latest-notarization-tool#Save-credentials-in-the-keychain), set its name once in this repository's local Git config. The second command reads submission history to check access without building or uploading anything.
+
 ```sh
-NOTARY_PROFILE="your-keychain-profile" ./scripts/package-macos.sh
+git config --local sightline.notaryProfile "your-keychain-profile"
+./scripts/package-macos.sh --check-notary
+```
+
+With a profile configured, the following command **submits the signed disk image to Apple**. It does not publish to GitHub.
+
+```sh
+./scripts/package-macos.sh
 ```
 
 The script rebuilds Sightline, signs nested libraries, the Python interpreter and the host app with the hardened runtime and secure timestamps, and signs a read-only disk image. Only the Swift host requests audio input. The app and its nested code are checked again after packaging. The script mounts a private copy, checks the Applications link, copies the app to a fresh folder and ejects the image. Local WebRTC and UI tests then run against the installed copy.
 
-With `NOTARY_PROFILE` set, the script submits the DMG, staples the ticket, checks the ticket and runs Gatekeeper assessment. With no profile it stops after creating a signed local candidate and checksum. Notarization is separate from Developer ID signing. See Apple’s guides to [distribution signing](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac), [packaging](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution) and [notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
+The script checks access before building, submits the DMG once, staples and verifies the ticket, and runs Gatekeeper assessment. If Keychain is unavailable, unlock the Mac and run the read-only check again. If the connection failed during submission, check `xcrun notarytool history --keychain-profile "your-keychain-profile"` before trying another upload.
+
+An explicit `NOTARY_PROFILE` overrides the repository setting. Use `NOTARY_PROFILE='' ./scripts/package-macos.sh` to build a signed local candidate and checksum without submitting. This is also the default in repositories without a profile. Remove the local preference with `git config --local --unset sightline.notaryProfile`. This leaves the Keychain entry intact.
+
+Notarization is separate from Developer ID signing. See Apple’s guides to [distribution signing](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac), [packaging](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution) and [notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
 
 For a notarized release, verify the final stapled DMG before publishing. Compute the checksum **after** stapling. Publish only the intended image and matching checksum, then download them from the public release and repeat the verification.
 
